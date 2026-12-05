@@ -10,6 +10,7 @@ import { serverAddress, service } from "../../shared/service";
 import { openStore } from "../../shared/store";
 import bundled from "../server/tools.json";
 import { ACTS, LABELS, PREFIX } from "./labels";
+import { godotCalls } from "./server/calls";
 import { stream } from "./server/pages";
 import { godotRoutes } from "./server/routes";
 import { displayOf } from "./displays";
@@ -18,7 +19,8 @@ import { godotSpec, names } from "./server/spec";
 /**
  * Godot's server half: the real Godot editor run in a container of its own through Docker for extensions
  * (`pithagoras-docker`, which this package requires), its MCP tools relayed as this extension's own tools in every
- * chat (shared/relay.ts), its viewer at /api/x/@pithagoras/godot/ui/ (from the package: server/pages.ts) with what the
+ * chat (shared/relay.ts), with the files import_file and export_file carry between the chat's folder and the project
+ * (server/calls.ts), its viewer at /api/x/@pithagoras/godot/ui/ (from the package: server/pages.ts) with what the
  * viewer asks of the server and the editor's stream proxied to the container (shared/proxy.ts), and the routes of its
  * page in Settings (server/routes.ts).
  *
@@ -47,7 +49,17 @@ export default function godot(portal: ServerPortal) {
     },
     token: () => store.token(),
   });
-  const tools = relay({ portal, prefix: PREFIX, app: "Godot", mcp, bundled: bundled as Bundled, labels: LABELS, acts: ACTS, installedFile: path.join(data, "installed") });
+  const tools = relay({
+    portal,
+    prefix: PREFIX,
+    app: "Godot",
+    mcp,
+    bundled: bundled as Bundled,
+    labels: LABELS,
+    acts: ACTS,
+    installedFile: path.join(data, "installed"),
+    calls: godotCalls(portal, { address: address.get, token: () => store.token() }),
+  });
   const svc = service({
     portal,
     docker,

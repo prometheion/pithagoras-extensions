@@ -43,10 +43,13 @@ test("the package's tools are Godot's, with the prefix, their schemas, the instr
     assert.equal(tool.label, LABELS[source.name]);
     assert.deepEqual(tool.promptGuidelines, [guidelineOf(LISTED.instructions, TOOLS.map((t) => t.name), "godot")]);
     assert.equal(tool.executionMode, "sequential");
-    assert.deepEqual(tool.guard, ACTS[source.name].length ? { outside: true, acts: ["upload"] } : { outside: true }, tool.name);
+    assert.deepEqual(tool.guard, ACTS[source.name].length ? { outside: true, acts: ACTS[source.name] } : { outside: true }, tool.name);
   }
   assert.deepEqual(Object.keys(ACTS).sort(), TOOLS.map((t) => t.name).sort(), "every tool's rule is decided");
-  assert.deepEqual(Object.keys(ACTS).filter((name) => ACTS[name].length).sort(), ["attach_script", "execute_gdscript", "game_input", "game_state", "record", "run_playtest", "run_project", "run_scene", "write_file"]);
+  const held = (act: string) => Object.keys(ACTS).filter((name) => (ACTS[name] as string[]).includes(act)).sort();
+  assert.deepEqual(held("upload"), ["attach_script", "execute_gdscript", "game_input", "game_state", "import_file", "record", "run_playtest", "run_project", "run_scene", "write_file"]);
+  assert.deepEqual(held("persist"), ["export_file"]);
+  assert.deepEqual(Object.keys(ACTS).filter((name) => ACTS[name].length > 1), [], "one rule each");
   assert.ok(LISTED.instructions.startsWith("Tools for a real Godot 4 editor running on a GPU in a container"));
 });
 

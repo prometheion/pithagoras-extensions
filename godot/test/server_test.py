@@ -1,20 +1,27 @@
-"""The Godot server's own code, without Godot: the tools it lists are the ones server/tools.json has, and what the
+"""The Godot server's own code, without Godot: the tools it lists are the ones server/tools.json has, what the
 game tools do around the editor (game_input and game_state with no game to talk to, what they send it, what comes
 back) and around a playtest run (which files run, the command line and environment a headless run gets, and the answer
-made of what the game wrote). What needs Godot (the editor plugin and the game side, addon/godot_mcp_bridge) is the
-image's to show: `python3 godot/server/client.py gametest` against a running server.
+made of what the game wrote), and the files brought into the project and taken out of it (where a file goes, what the
+editor is asked to import and what the answer says, and the routes that carry the bytes). What needs Godot (the editor
+plugin and the game side, addon/godot_mcp_bridge) is the image's to show: `python3 godot/server/client.py gametest`
+and `importtest` against a running server.
 
     python3 godot/test/server_test.py
 """
+import http.client
 import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.path.join(HERE, "..", "server", "server.py")
@@ -210,6 +217,7 @@ class Playtests(unittest.TestCase):
                     f.write("".join(json.dumps(e) + "\\n" for e in events))
                 """))
         os.chmod(fake, os.stat(fake).st_mode | stat.S_IXUSR)
+        before = os.listdir(server.TMP)
         with Patched(GODOT=fake):
             got = call("run_playtest", {"path": "res://tests/test_jump.gd", "fps": 30})
         self.assertFalse(got["isError"], got)
@@ -228,7 +236,7 @@ class Playtests(unittest.TestCase):
             "errors": ["SCRIPT ERROR: Invalid call. Nonexistent function 'jumpp' in base 'CharacterBody2D'.",
                        "   at: Player._physics_process (res://player.gd:9)"],
             "output": ["player ready", "coins: 1"]})
-        self.assertEqual(os.listdir(server.TMP), [], "the run's folder is removed")
+        self.assertEqual(os.listdir(server.TMP), before, "the run's folder is removed")
 
     def test_the_answer_says_what_never_finished_what_could_not_run_and_carries_the_pictures(self):
         out = tempfile.mkdtemp(prefix="playtest-")
@@ -261,6 +269,218 @@ class Playtests(unittest.TestCase):
         self.assertEqual((code, lines), (None, ["frame 1"]))
         with self.assertRaisesRegex(server.ToolError, "did not finish within 1 s"):
             server.run_job([sys.executable, "-c", "import time; time.sleep(30)"], 1)
+
+
+
+PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\xff\x00"
+
+
+def staged(data):
+    return server.stage_body(io.BytesIO(data), len(data))
+
+
+class Imports(unittest.TestCase):
+    """import_file and the panel's Upload files, with the editor stood in for."""
+
+    def setUp(self):
+        shutil.rmtree(os.path.join(server.PROJECTS, "assets"), ignore_errors=True)
+        self.path = project("assets", {"project.godot": "config_version=5\n", "art/old.png": "old", "main.tscn": "[gd_scene]\n"})
+
+    def test_a_file_goes_into_a_folder_by_its_name_or_to_the_path_given(self):
+        for to, want in ((None, "res://hero.png"), ("res://", "res://hero.png"), ("res://art", "res://art/hero.png"),
+                         ("res://sprites/", "res://sprites/hero.png"), ("sprites/player.png", "res://sprites/player.png"),
+                         ("res://art/old.png", "res://art/old.png")):
+            with self.subTest(to=to):
+                res, full = server.import_target(to, "hero.png")
+                self.assertEqual(res, want)
+                self.assertEqual(full, os.path.join(os.path.realpath(self.path), want[6:]))
+
+    def test_nothing_outside_the_project_its_cache_project_godot_or_a_folder_is_written(self):
+        for to, name, said in (("../other/", "x.png", "outside the open project"),
+                               ("res://.godot/", "x.png", "the .godot folder is the editor's cache"),
+                               ("res://", "project.godot", "project.godot is managed by the editor"),
+                               ("res://", "", "the file has no name"),
+                               ("res://", "..", "the file has no name")):
+            with self.subTest(to=to, name=name), self.assertRaisesRegex(server.ToolError, said):
+                server.import_target(to, name)
+        os.makedirs(os.path.join(self.path, "art", "hero.png"))
+        with self.assertRaisesRegex(server.ToolError, "res://art/hero.png is a folder; end to with / to put the file in it"):
+            server.import_target("res://art/", "hero.png")
+        # A name with a folder in it is only its name: the folder is to's.
+        self.assertEqual(server.import_target("res://sfx/", "../../etc/beep.ogg")[0], "res://sfx/beep.ogg")
+
+    def test_with_the_editor_down_the_file_is_put_in_place_and_the_answer_says_it_imports_it_later(self):
+        sid = staged(PNG)
+        got = call("import_file", {"staged": sid, "to": "res://art/", "name": "hero.png"})
+        self.assertFalse(got["isError"], got)
+        self.assertEqual(got["content"], [{"type": "text", "text": "res://art/hero.png: 19 bytes; the editor is not running, and imports it when it starts"}])
+        with open(os.path.join(self.path, "art", "hero.png"), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+        self.assertFalse(os.path.exists(os.path.join(server.STAGED, sid)), "the staged file is taken")
+
+    def test_the_editor_is_asked_to_import_it_and_the_answer_is_one_line_with_the_type(self):
+        seen = []
+
+        def bridge(cmd, args=None, timeout=60, **k):
+            seen.append((cmd, args, timeout))
+            return {"files": [{"path": args["paths"][0], "type": "CompressedTexture2D", "known": True, "imported": True}]}
+
+        server.EDITOR_READY.set()
+        try:
+            with Patched(bridge=bridge):
+                got = call("import_file", {"staged": staged(PNG), "to": "res://art/old.png", "name": "hero.png"})
+        finally:
+            server.EDITOR_READY.clear()
+        self.assertEqual(seen, [("import_files", {"paths": ["res://art/old.png"]}, 280)])
+        self.assertEqual(got["content"][0]["text"], "res://art/old.png: CompressedTexture2D, 19 bytes (it replaced the file that was there)")
+
+    def test_what_the_editor_said_of_the_file_and_what_it_did_not_import_are_in_the_line(self):
+        def answer(path, out, files):
+            def bridge(cmd, args=None, timeout=60, **k):
+                for line in out:
+                    server.EDITOR_OUT.add(line)
+                return {"files": files}
+            server.EDITOR_READY.set()
+            try:
+                with Patched(bridge=bridge):
+                    return server.import_line(server.import_file(server.staged_file(staged(b"x" * 3000)), path, os.path.basename(path)))
+            finally:
+                server.EDITOR_READY.clear()
+
+        broken = answer("res://models/ship.blend", [
+            "ERROR: Blender path is empty, check your Editor Settings.",
+            "   at: _import (modules/gltf/editor/editor_scene_importer_blend.cpp:96)",
+            "ERROR: Error importing 'res://models/ship.blend'.",
+            "WARNING: something else entirely"],
+            [{"path": "res://models/ship.blend", "type": "", "known": True, "imported": False}])
+        self.assertEqual(broken, "res://models/ship.blend: 2.9 KB, not imported: Error importing 'res://models/ship.blend'.")
+        typed = answer("res://art/broken.png", ["ERROR: Error loading image: 'res://art/broken.png'."],
+                       [{"path": "res://art/broken.png", "type": "CompressedTexture2D", "known": True, "imported": False}])
+        self.assertEqual(typed, "res://art/broken.png: 2.9 KB, not imported: Error loading image: 'res://art/broken.png'.")
+        plain = answer("res://data/level.bin", [], [{"path": "res://data/level.bin", "type": "", "known": False, "imported": False}])
+        self.assertEqual(plain, "res://data/level.bin: 2.9 KB, kept as a plain file (not a kind of file Godot loads a resource from)")
+        warned = answer("res://models/tree.glb", ["WARNING: res://models/tree.glb: 2 meshes have no material"],
+                        [{"path": "res://models/tree.glb", "type": "PackedScene", "known": True, "imported": True}])
+        self.assertEqual(warned, "res://models/tree.glb: PackedScene, 2.9 KB; WARNING: res://models/tree.glb: 2 meshes have no material")
+        silent = answer("res://fonts/odd.ttf", [], [{"path": "res://fonts/odd.ttf", "type": "", "known": True, "imported": False}])
+        self.assertEqual(silent, "res://fonts/odd.ttf: 2.9 KB, not imported: the editor's output says why (get_output)")
+
+    def test_without_the_portal_it_says_what_to_use_and_a_staged_file_that_is_not_there_is_refused(self):
+        got = call("import_file", {"path": "art/hero.png"})
+        self.assertTrue(got["isError"])
+        self.assertEqual(got["content"][0]["text"], "import_file takes the file the Pithagoras portal reads from your own "
+                         "files (path) and sends here; without the portal, use write_file with content_base64")
+        for sid in ("../../projects/assets/main.tscn", "f" * 32):
+            with self.subTest(sid=sid):
+                got = call("import_file", {"staged": sid, "name": "x.png"})
+                self.assertTrue(got["isError"])
+                self.assertIn("the file sent for this import is not here", got["content"][0]["text"])
+
+    def test_a_staged_file_that_cannot_go_where_it_is_asked_to_is_removed(self):
+        sid = staged(PNG)
+        got = call("import_file", {"staged": sid, "to": "res://", "name": "project.godot"})
+        self.assertTrue(got["isError"])
+        self.assertFalse(os.path.exists(os.path.join(server.STAGED, sid)))
+
+    def test_a_staged_body_is_its_bytes_one_too_large_is_not_read_and_one_cut_off_is_not_kept(self):
+        with open(server.staged_file(staged(PNG)), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+        body = io.BytesIO(b"never read")
+        with self.assertRaisesRegex(server.ToolError, r"a file is at most 256\.0 MB here; this one is 256\.0 MB"):
+            server.stage_body(body, server.MAX_IMPORT + 1)
+        self.assertEqual(body.tell(), 0)
+        before = set(os.listdir(server.STAGED))
+        with self.assertRaisesRegex(server.ToolError, "the upload was cut off"):
+            server.stage_body(io.BytesIO(b"half"), 10)
+        self.assertEqual(set(os.listdir(server.STAGED)), before)
+
+    def test_a_staged_file_no_call_took_is_removed_after_an_hour(self):
+        old = server.staged_file(staged(b"old"))
+        os.utime(old, (time.time() - 3700, time.time() - 3700))
+        fresh = server.staged_file(staged(b"fresh"))
+        staged(b"next")
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(fresh))
+
+    def test_export_file_says_which_file_and_how_large_and_refuses_a_folder_or_a_file_too_large(self):
+        self.assertEqual(json.loads(call("export_file", {"from": "res://main.tscn"})["content"][0]["text"]),
+                         {"path": "res://main.tscn", "bytes": 11})
+        self.assertEqual(call("export_file", {"from": "res://art"})["content"][0]["text"], "res://art is a folder; export_file copies one file")
+        big = os.path.join(self.path, "big.bin")
+        with open(big, "wb") as f:
+            f.truncate(server.MAX_IMPORT + 1)
+        self.assertEqual(call("export_file", {"from": "res://big.bin"})["content"][0]["text"],
+                         "res://big.bin is 256.0 MB; export_file takes files up to 256.0 MB")
+        self.assertIn("no such file", call("export_file", {"from": "res://nope.png"})["content"][0]["text"])
+
+
+class FileRoutes(unittest.TestCase):
+    """The routes that carry the bytes, on a socket, as the portal and the panel's page call them."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = server.Server(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def setUp(self):
+        shutil.rmtree(os.path.join(server.PROJECTS, "routes"), ignore_errors=True)
+        self.path = project("routes", {"project.godot": "config_version=5\n", "levels/one.tscn": "[gd_scene]\n"})
+
+    def ask(self, method, where, body=None, ctype="application/octet-stream", token="token"):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        if body is not None:
+            headers.update({"Content-Type": ctype, "Content-Length": str(len(body))})
+        c.request(method, where, body=body, headers=headers)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, data, r
+
+    def test_the_portal_stages_a_file_and_import_file_takes_it_into_the_project(self):
+        status, data, _ = self.ask("POST", "/api/files/stage", PNG)
+        self.assertEqual(status, 200)
+        answer = json.loads(data)
+        self.assertEqual(answer["bytes"], len(PNG))
+        got = call("import_file", {"staged": answer["staged"], "to": "res://art/", "name": "hero.png"})
+        self.assertFalse(got["isError"], got)
+        with open(os.path.join(self.path, "art", "hero.png"), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+
+    def test_the_panel_uploads_a_file_into_a_folder_and_is_answered_with_what_it_became(self):
+        q = urllib.parse.urlencode({"to": "res://sfx/", "name": "beep.ogg"})
+        status, data, _ = self.ask("POST", f"/api/files/upload?{q}", b"OggS-bytes")
+        self.assertEqual(status, 200, data)
+        self.assertEqual(json.loads(data), {"path": "res://sfx/beep.ogg", "bytes": 10, "replaced": False,
+                                            "note": "the editor is not running, and imports it when it starts",
+                                            "line": "res://sfx/beep.ogg: 10 bytes; the editor is not running, and imports it when it starts"})
+        with open(os.path.join(self.path, "sfx", "beep.ogg"), "rb") as f:
+            self.assertEqual(f.read(), b"OggS-bytes")
+
+    def test_an_upload_is_refused_before_it_is_read_for_a_bad_place_another_type_or_no_token(self):
+        before = set(os.listdir(server.STAGED)) if os.path.isdir(server.STAGED) else set()
+        q = urllib.parse.urlencode({"to": "res://", "name": "project.godot"})
+        status, data, _ = self.ask("POST", f"/api/files/upload?{q}", b"x")
+        self.assertEqual((status, json.loads(data)["error"][:36]), (400, "project.godot is managed by the edit"))
+        status, _, _ = self.ask("POST", "/api/files/stage", b"{}", ctype="application/json")
+        self.assertEqual(status, 415)
+        status, _, _ = self.ask("POST", "/api/files/stage", PNG, token="")
+        self.assertEqual(status, 401)
+        self.assertEqual(set(os.listdir(server.STAGED)) if os.path.isdir(server.STAGED) else set(), before, "nothing was kept")
+
+    def test_a_project_file_is_downloaded_as_it_is_as_an_attachment(self):
+        q = urllib.parse.urlencode({"path": "res://levels/one.tscn"})
+        status, data, r = self.ask("GET", f"/api/files/download?{q}")
+        self.assertEqual((status, data), (200, b"[gd_scene]\n"))
+        self.assertEqual(r.getheader("Content-Disposition"), "attachment; filename*=UTF-8''one.tscn")
+        status, data, _ = self.ask("GET", "/api/files/download?" + urllib.parse.urlencode({"path": "../routes-other/x"}))
+        self.assertEqual(status, 400)
+        self.assertIn("outside the open project", json.loads(data)["error"])
 
 
 if __name__ == "__main__":

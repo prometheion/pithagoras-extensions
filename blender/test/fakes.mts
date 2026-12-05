@@ -235,9 +235,13 @@ export function fakePortal(options: { dataDir?: string } = {}) {
       if (!found.isDirectory()) throw refusal("invalid", `not a folder of its own: ${rel}`);
       return { dev: String(found.dev), ino: String(found.ino) };
     },
+    /** As the portal's: never over something that is there, a name that is taken gets a number. */
     create(base: string, rel: string, name: string, data: Buffer) {
-      writeFileSync(path.join(base, rel, name), data, { flag: "wx" });
-      return path.posix.join(rel, name);
+      const ext = path.extname(name);
+      let made = name;
+      for (let n = 2; existsSync(path.join(base, rel, made)); n++) made = `${name.slice(0, name.length - ext.length)} (${n})${ext}`;
+      writeFileSync(path.join(base, rel, made), data, { flag: "wx" });
+      return path.join(rel, made);
     },
     read(base: string, rel: string, asked?: unknown) {
       reads.push({ rel, options: asked });
@@ -318,12 +322,15 @@ export const TOOLS = BUNDLED.tools;
 
 /**
  * An MCP server on loopback that answers as the Blender server does: `initialize`, `ping`, `tools/list` from
- * tools.json and `tools/call` as a test says (`answers`), each with the token or a 401. Every request is kept. While
- * `down`, nothing answers: a connection is dropped, as on a loopback the server is not on.
+ * tools.json and `tools/call` as a test says (`answers`), and the files of its data folder (`data`, by their path from
+ * it) at `/api/files/download`, each with the token or a 401. Every MCP request is kept, and every file asked for
+ * (`downloads`). While `down`, nothing answers: a connection is dropped, as on a loopback the server is not on.
  */
 export async function fakeMcp(token: string) {
   const seen: { method: string; params: any; auth: string | undefined }[] = [];
   const answers: Record<string, (args: any) => unknown> = {};
+  const data = new Map<string, Buffer>();
+  const downloads: string[] = [];
   const state = { instructions: BUNDLED.instructions, tools: TOOLS as unknown[], hang: false, down: false };
   const server = http.createServer((req, res) => {
     if (state.down) return void req.socket.destroy();
@@ -333,6 +340,13 @@ export async function fakeMcp(token: string) {
       if (req.headers.authorization !== `Bearer ${token}`) {
         res.writeHead(401, { "content-length": "0" });
         return res.end();
+      }
+      if (req.url?.startsWith("/api/files/download?")) {
+        const asked = new URL(req.url, "http://x").searchParams.get("path") ?? "";
+        downloads.push(asked);
+        const file = data.get(asked);
+        if (!file) return void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: `no such file: ${asked}` }));
+        return void res.writeHead(200, { "content-type": "application/octet-stream" }).end(file);
       }
       if (req.url !== "/mcp") {
         res.writeHead(200, { "content-type": "application/json" });
@@ -362,5 +376,5 @@ export async function fakeMcp(token: string) {
     server.close(() => resolve());
   }));
   const port = (server.address() as AddressInfo).port;
-  return { port, url: `http://127.0.0.1:${port}/mcp`, seen, answers, state, close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }) };
+  return { port, url: `http://127.0.0.1:${port}/mcp`, seen, answers, data, downloads, state, close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }) };
 }

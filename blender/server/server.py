@@ -8,7 +8,8 @@
 
 One HTTP port on the address it is given (`BLENDER_SERVER_HOST`, which the extension sets to 0.0.0.0 of the
 container's own network, which only the Pithagoras portal reaches): the API of the extension's viewer (`/api/...`),
-the files it shows (`/files/...`) and MCP (`POST /mcp`, Streamable HTTP with a JSON reply to each POST, no session). The viewer's page itself is the extension's, served by the portal, not from here.
+the files it shows (`/files/...`), a file of the data folder as it is (`/api/files/download`: an export, which the portal
+copies into the chat's folder) and MCP (`POST /mcp`, Streamable HTTP with a JSON reply to each POST, no session). The viewer's page itself is the extension's, served by the portal, not from here.
 Every route asks for `Authorization: Bearer <token>`: the portal's proxy adds it to what the person's browser asks,
 and the extension's MCP client sends it. There is no sign-in page and no cookie: the person signs in to the portal,
 never to this server.
@@ -37,6 +38,7 @@ import math
 import os
 import queue
 import select
+import shutil
 import signal
 import socket
 import sys
@@ -351,9 +353,26 @@ def cmd_render(p):
     return res
 
 
+def files_in(folder):
+    """Every file under `folder`, but hidden ones and those in hidden folders, with what a write changes: its size,
+    time and inode (a link's own, so that one that leads nowhere is a name like any other)."""
+    seen = {}
+    for root, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in names:
+            if not name.startswith("."):
+                st = os.lstat(os.path.join(root, name))
+                seen[os.path.join(root, name)] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    return seen
+
+
 def cmd_export(p):
+    """Exports the scene to `path`, and says which files it wrote: the export first, then what it refers to beside it
+    (a .gltf's .bin and textures, an .obj's .mtl, a .usd's textures/), so that a copy of them all is whole. Their paths
+    are from the data folder, as /api/files/download takes them."""
     fmt = p.get("format", "glb").lower()
     path = inside_data(p["path"])
+    before = files_in(os.path.dirname(path))
     if fmt in ("glb", "gltf"):
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB" if fmt == "glb" else "GLTF_SEPARATE")
     elif fmt == "fbx":
@@ -366,7 +385,9 @@ def cmd_export(p):
         bpy.ops.wm.stl_export(filepath=path)
     else:
         raise ValueError(f"unsupported format {fmt!r}")
-    return {"path": path, "bytes": os.path.getsize(path)}
+    beside = sorted(f for f, seen in files_in(os.path.dirname(path)).items() if f != path and before.get(f) != seen)
+    return {"path": path, "bytes": os.path.getsize(path),
+            "files": [{"path": os.path.relpath(f, os.path.realpath(DATA)), "bytes": os.path.getsize(f)} for f in [path] + beside]}
 
 
 def frame_camera_for_preview(scene):
@@ -929,8 +950,9 @@ MCP_INSTRUCTIONS = (
     "your work with preview (it returns an image), render with render, and keep projects in scenes/ with "
     "save_file / open_file / list_projects. The person watches the scene in the Blender panel beside the chat, "
     "which refreshes after every scene change; its timeline plays the scene's frame range, so set frame_start / "
-    "frame_end / fps when you animate. One Blender is shared by every chat and the person: check list_projects "
-    "before replacing the open scene. " + MCP_PATH_NOTE)
+    "frame_end / fps when you animate. export copies the file into your own files, from where other tools take it "
+    "(godot_import_file for a Godot project; use glb). One Blender is shared by every chat and the person: check "
+    "list_projects before replacing the open scene. " + MCP_PATH_NOTE)
 
 
 def _obj(props, req=()):
@@ -966,7 +988,11 @@ MCP_TOOLS = [
            "resolution": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
            "frame": {"type": "integer"}, "path": {"type": "string", "description": "Output .png path. " + MCP_PATH_NOTE},
            "return_image": {"type": "boolean", "default": True}})),
-    ("export", "Export the scene to a file under the data folder.",
+    ("export", "Export the scene to a file, saved at path and copied into your own files (blender-exports/, up to "
+     "256 MB), where the person sees it in the chat; the answer says where. Give that file to a tool that takes one "
+     "of yours: godot_import_file brings it into a Godot project. For Godot and the web use glb, one file with its "
+     "textures inside. An export of several files (a .gltf with its .bin and textures, an .obj with its .mtl) is "
+     "copied as a folder of its own.",
      _obj({"format": {"type": "string", "enum": ["glb", "gltf", "fbx", "obj", "usd", "stl"]},
            "path": {"type": "string", "description": "Output path, e.g. exports/scene.glb. " + MCP_PATH_NOTE}},
           ["format", "path"])),
@@ -1190,7 +1216,7 @@ class Viewer(http.server.BaseHTTPRequestHandler):
         self.reply(404, "text/plain", b"not found")
 
     def do_GET(self):
-        path = self.path.partition("?")[0]
+        path, _, query = self.path.partition("?")
         if not self.authorized():
             return self.refuse()
         if path == "/mcp":   # no server-initiated stream: every reply comes back on its POST
@@ -1209,6 +1235,20 @@ class Viewer(http.server.BaseHTTPRequestHandler):
                         "log": list(STATE["log"]), "renders": list(STATE["renders"]),
                         "blender": bpy.app.version_string, "gpu": (GPU or {}).get("backend", "?"), "denoiser": denoiser()}
             self.reply(200, "application/json", json.dumps(body).encode())
+        elif path == "/api/files/download":
+            # A file of the data folder as it is, for the portal: an export, which it copies into the chat's folder.
+            asked = (urllib.parse.parse_qs(query).get("path") or [""])[0]
+            full = os.path.realpath(os.path.join(DATA, asked))
+            if not full.startswith(os.path.realpath(DATA) + os.sep) or not os.path.isfile(full):
+                return self.reply(404, "application/json", json.dumps({"error": f"no such file: {asked}"}).encode())
+            with open(full, "rb") as f:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(full)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
         elif path.startswith("/files/"):
             try:
                 full = os.path.realpath(os.path.join(DATA, urllib.parse.unquote(path[len("/files/"):])))

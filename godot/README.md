@@ -1,7 +1,7 @@
 # Godot for Pithagoras
 
 `@pithagoras/godot` runs the real Godot 4.7.2 editor in a container on your portal's Docker, rendered on an NVIDIA GPU,
-and brings it into Pithagoras in two ways: the agent in every chat gets the editor's 30 tools, and you get the editor's
+and brings it into Pithagoras in two ways: the agent in every chat gets the editor's 32 tools, and you get the editor's
 live screen in a panel beside the chat, where you can watch the agent work and take the mouse and keyboard at any
 time. Every edit the agent makes happens in that editor, through its undo history.
 
@@ -33,7 +33,7 @@ In Settings → Extensions → Discover → **Install by name**:
 
 ## The first start
 
-Settings → **Godot** → **Install**. The extension downloads its image (`ghcr.io/prometheion/pithagoras-godot:0.2.1`,
+Settings → **Godot** → **Install**. The extension downloads its image (`ghcr.io/prometheion/pithagoras-godot:0.3.0`,
 about 0.6 GB unpacked), makes a volume for the projects and a network of its own (`pithagoras-godot-net`), makes the
 container on it and starts it, and opens the portal's way to it (below, under Security). The page shows the download,
 then the server starting, then the editor's own state ("Editor ready: starter"). The first start makes a 3D project
@@ -59,7 +59,9 @@ passed on to the container with its token. In it:
 
 - the editor itself, streamed by Selkies: mouse, keyboard and the clipboard in both directions;
 - the project menu (the project's name, top left): every project with its renderer, Open, New 2D / New 3D, Upload
-  .zip, Download open project, and the open project's latest builds (`export`) and recordings (`record`) to download;
+  .zip, Download open project, **Upload files** (into the project folder named beside it, `res://` by default; files
+  dropped on the open menu go there too, and each is imported at once, as `godot_import_file` imports one), and the
+  open project's latest builds (`export`) and recordings (`record`) to download;
 - **Run** and **Stop**: the project's main scene runs in the editor, in a window over it, as the editor's own Play
   button runs it;
 - **Activity**: the agent's calls as they happen.
@@ -72,7 +74,8 @@ Switching chats reconnects the stream (2-3 s).
 
 The server's MCP tools are the extension's own tools in every chat, named `godot_` and the server's name:
 `godot_ping`, `godot_list_projects`, `godot_new_project`, `godot_open_project`, `godot_restart_editor`,
-`godot_list_files`, `godot_read_file`, `godot_write_file`, `godot_delete_file`, `godot_get_scene_tree`,
+`godot_list_files`, `godot_read_file`, `godot_write_file`, `godot_delete_file`, `godot_import_file`,
+`godot_export_file`, `godot_get_scene_tree`,
 `godot_open_scene`, `godot_new_scene`, `godot_add_node`, `godot_set_property`, `godot_delete_node`,
 `godot_attach_script`, `godot_save_scene`, `godot_reload`, `godot_run_project`, `godot_run_scene`, `godot_stop`,
 `godot_get_output`, `godot_game_input`, `godot_game_state`, `godot_run_playtest`, `godot_check_scripts`,
@@ -83,8 +86,8 @@ A tool the server lists that the file does not name is not relayed, and one it n
 (an older image) is not offered.
 
 They are on in every chat by default. Settings → Tools lists them under **@pithagoras/godot**, where the group or a
-single tool can be switched off, or made lazy (offered through the `tools` tool instead of in every request: the 30
-cost about 4k tokens a request), for the whole portal, an agent, a project or a mode. They leave every chat when the
+single tool can be switched off, or made lazy (offered through the `tools` tool instead of in every request: the 32
+cost about 4.4k tokens a request), for the whole portal, an agent, a project or a mode. They leave every chat when the
 extension is switched off or removed, and while the server is not installed.
 
 `godot_screenshot` and `godot_record` return a picture, as do `godot_game_state` with `image` and a visible
@@ -92,6 +95,37 @@ extension is switched off or removed, and while the server is not installed.
 `input: ["text", "image"]`). The chat's card of the call shows its text; the picture is what the panel shows.
 
 Don't add an MCP server named `godot` beside this extension: its tools would have the same names.
+
+## Assets: pictures, sounds, fonts and models
+
+The container never sees the agent's files, and nothing in it reaches the internet. Files come in through two tools,
+and never pass through the model as base64:
+
+- `godot_import_file` copies a file of the agent's own files (the chat's folder: a picture Media's `generate_image`
+  made there, a `.glb`, `.ogg` or `.ttf` you dropped in the chat's Files, something the agent downloaded with bash) into
+  the open project, and the editor imports it at once: a picture becomes a texture, a sound an AudioStream, a font a
+  FontFile, a `.glb` or `.gltf` a scene to instance (`godot_add_node` with `scene`). Any other file is copied as it is.
+  The answer is one line: `{"path": "art/hero.png", "to": "res://art/"}` gives
+  `res://art/hero.png: CompressedTexture2D, 48.2 KB`; a file that does not import says why
+  (`res://art/broken.png: 30 bytes, not imported: Error loading image: 'res://art/broken.png'.`), and one Godot loads
+  nothing from says so (`kept as a plain file`). `to` is a folder ending in `/` (the file keeps its name), or a file
+  path; a file there is replaced and imported again.
+- `godot_export_file` copies a file of the project into the agent's own files, where you see it under the call:
+  `{"from": "res://art/hero.png", "path": "exports/"}` gives `Saved res://art/hero.png in your own files as
+  exports/hero.png (48.2 KB).` A name that is taken there gets a number (`hero (2).png`); nothing is written over.
+
+A typical flow: ask the agent for a picture with `generate_image` (or drop files in the chat's Files), then ask it to
+put them into the game; it imports each with `godot_import_file` and uses it with `godot_add_node` /
+`godot_set_property` (`"texture": "res://art/hero.png"`).
+
+**How a file travels.** For an import the portal opens the file in the chat's folder as the chat's agent (with the
+sandbox on, a file closed to the agent is refused, as is anything outside the chat's folder) and streams its bytes
+to the server's own route (`POST /api/files/stage`), which keeps them under an id; the call then names that id, and the
+server moves the file into the project and has the editor scan and import it, waiting until the import is done. For an
+export the server says which file and how large, the portal fetches it (`GET /api/files/download`) and writes it into
+the chat's folder as the agent may write there. Either way a file is at most 256 MB: sent as it is, without base64, so
+neither side holds more than the file, and the editor imports on its main thread, which a much larger file would hold
+for minutes. `godot_write_file` with `content_base64` stays for small files the agent writes itself.
 
 ## Playing and testing the game
 
@@ -198,11 +232,19 @@ text file).
   `godot_game_input` drives, `godot_game_state`'s expressions run code in (they can call any method) and
   `godot_run_playtest` runs the agent's tests in. Every Godot tool's result is outside content to the guard, and once
   a conversation has read a result the guard flags as a likely prompt injection, it holds `godot_write_file`,
-  `godot_attach_script`, `godot_run_project`, `godot_run_scene`, `godot_game_input`, `godot_game_state`,
-  `godot_run_playtest`, `godot_record` and `godot_execute_gdscript` as uploads: it asks you first, or refuses where
-  nobody can answer. What
+  `godot_import_file`, `godot_attach_script`, `godot_run_project`, `godot_run_scene`, `godot_game_input`,
+  `godot_game_state`, `godot_run_playtest`, `godot_record` and `godot_execute_gdscript` as uploads, and
+  `godot_export_file`, which writes into the chat's folder where the agent's own instructions and tools are kept, as
+  `persist`: it asks you first, or refuses where nobody can answer. What
   the model is told of the tools, and the instructions in every chat's prompt, are the package's (`server/tools.json`),
   never what the running server says of itself.
+- **The agent's files, read and written as the agent.** `godot_import_file` reads a file of the chat's folder and
+  `godot_export_file` writes one there through the portal's own file functions, as that chat's agent would (with the
+  sandbox on, what is closed to the agent is refused), and nothing outside the chat's folder. Both name that file
+  `path`, which the guard reads as the file a tool reads or writes: it keeps a place secrets are kept, and what is
+  loaded as the agent's own instructions and tools, from somebody who is not the primary user by that name, as it does
+  for the agent's own `read` and `write`. The guard sees the call as the model made it; the file is read after it
+  has looked.
 - **Who can use it.** Everyone signed in to the portal can use the panel, and drive the editor from it.
 - **The other direction.** For a portal on the host's network, a process on the host reaches the server's port on
   127.0.0.1; for a portal in a container of its own, the processes in that container do. Neither can use it without
@@ -241,7 +283,7 @@ card or a port.
 **Remove** on the Settings page first, then uninstall the extension: the container is restarted by Docker unless
 stopped (`unless-stopped`), and outlives the extension, which has no say once it is uninstalled. Remove asks whether to
 delete the projects too, and also removes the network and the forwarder. The image stays on disk, as other containers
-may use it: `docker image rm ghcr.io/prometheion/pithagoras-godot:0.2.1` deletes it.
+may use it: `docker image rm ghcr.io/prometheion/pithagoras-godot:0.3.0` deletes it.
 
 ## Limits
 
@@ -263,7 +305,10 @@ may use it: `docker image rm ghcr.io/prometheion/pithagoras-godot:0.2.1` deletes
   server takes up to 2 GB.
 - When the portal's container is made again or restarted, the editor keeps running.
 - Nothing in the container reaches the internet: the editor's Asset Library, and a game or a script that downloads, do
-  not work there. Bring files in with the panel's Upload.
+  not work there. Bring files in with `godot_import_file` or the panel's Upload files.
+- `godot_import_file` and `godot_export_file` carry one file a call, of at most 256 MB; so does the panel's Upload
+  files, one request a file (an asset pack's folder is several calls). A `.blend` does not import: the container has
+  no Blender.
 - Only Chrome is tested.
 
 ## Licences

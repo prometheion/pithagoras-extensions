@@ -229,6 +229,8 @@ func _call(cmd: String, a: Dictionary):
 			return await _delete_file(a)
 		"reload":
 			return await _reload(a)
+		"import_files":
+			return await _import_files(a)
 		"run":
 			return await _run_game(a)
 		"game":
@@ -640,6 +642,57 @@ func _reload(a: Dictionary):
 		await _wait_scan(fs)
 	_toast("Agent rescanned the project")
 	return {"scanned": true, "reloaded": reloaded}
+
+
+## Files the server put into the project (import_file, the viewer's Upload files): the editor scans the project, which
+## imports each new or changed one as it imports a file that appears while it is not focused, and says what each
+## became: its type in the editor's file system ("" where it has none), whether the editor knows it at all (a kind of
+## file Godot loads nothing from is never known), and whether it is imported. The import runs on a frame after the
+## scan ends, so this waits until each file is imported, or the editor has been idle for some frames (an unknown kind,
+## a failed import). What the editor has open or loaded of a file that was there before is read again.
+func _import_files(a: Dictionary):
+	var paths: Array[String] = []
+	for p in (a["paths"] if a.get("paths") is Array else []):
+		var path := _res(str(p))
+		if path.is_empty() or path.ends_with("/"):
+			return {"error": "paths must be files inside the project (res://...)"}
+		paths.append(path)
+	var fs := EditorInterface.get_resource_filesystem()
+	await _wait_scan(fs)
+	fs.scan()
+	var t0 := Time.get_ticks_msec()
+	var idle := 0
+	while Time.get_ticks_msec() - t0 < 270000:
+		await get_tree().process_frame
+		idle = 0 if fs.is_scanning() or fs.is_importing() else idle + 1
+		if idle >= 30 or (idle >= 3 and paths.all(func(p): return _imported(fs, p))):
+			break
+	var files := []
+	for path in paths:
+		var dir := fs.get_filesystem_path(path.get_base_dir())
+		var i := dir.find_file_index(path.get_file()) if dir else -1
+		files.append({"path": path, "known": i >= 0, "type": dir.get_file_type(i) if i >= 0 else "", "imported": _imported(fs, path)})
+		if path in EditorInterface.get_open_scenes():
+			EditorInterface.reload_scene_from_path(path)
+		elif ResourceLoader.has_cached(path) and not FileAccess.file_exists(path + ".import"):
+			var r = load(path)
+			if r is Script:
+				_reload_script_from_disk(r)
+			else:
+				ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
+		_toast("Imported " + path)
+	return {"files": files}
+
+
+## Whether the editor has `path` in its file system, as a resource it can load (a type), imported where it imports that
+## kind of file, after the file's last change (a .import no older than the file).
+func _imported(fs: EditorFileSystem, path: String) -> bool:
+	var dir := fs.get_filesystem_path(path.get_base_dir())
+	var i := dir.find_file_index(path.get_file()) if dir else -1
+	if i < 0 or not dir.get_file_import_is_valid(i) or dir.get_file_type(i).is_empty():
+		return false
+	var meta := path + ".import"
+	return not FileAccess.file_exists(meta) or FileAccess.get_modified_time(meta) >= FileAccess.get_modified_time(path)
 
 
 func _wait_scan(fs: EditorFileSystem) -> void:

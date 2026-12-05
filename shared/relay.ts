@@ -26,8 +26,9 @@ import { NotAnswering, type McpClient, type McpTool } from "./mcp";
  *
  * What the extension does around a call of a tool, in the chat it is made in, is its own (`calls`): what it makes of
  * the arguments before the guard looks at them (a file of the chat's, read as its agent, so that the guard is shown
- * what is sent), what it adds to them as the call runs, and what it makes of the result for the model and for the
- * chat (a picture put in the chat's folder, which the chat shows under the call).
+ * what is sent), what it adds to them as the call runs (a file of the chat's sent to the server beside the call), and
+ * what it makes of the result for the model and for the chat (a picture or a file put in the chat's folder, which the
+ * chat shows under the call).
  */
 
 /** What the package says of the server's tools: its MCP instructions and its `tools/list`, as server/tools.json has them. */
@@ -84,10 +85,13 @@ export interface CallHooks {
    * message. Given only by a half in the portal's own process, where pi may be given a function beside `execute`.
    */
   prepare?(params: Record<string, unknown>, chat: Chat): Record<string, unknown>;
-  /** The arguments the server is sent, from those the call has. A throw refuses the call, with its message. */
-  arguments?(params: Record<string, unknown>, chat: Chat): Record<string, unknown> | Promise<Record<string, unknown>>;
+  /**
+   * The arguments the server is sent, from those the call has. A throw refuses the call, with its message. `signal` is
+   * the call's, which ends with it (for what the hook sends the server beside the call).
+   */
+  arguments?(params: Record<string, unknown>, chat: Chat, signal?: AbortSignal): Record<string, unknown> | Promise<Record<string, unknown>>;
   /** The answer, from what the server answered (`parts`) and the call's arguments (before `arguments`). */
-  answer?(parts: Part[], params: Record<string, unknown>, chat: Chat): Answer | Promise<Answer>;
+  answer?(parts: Part[], params: Record<string, unknown>, chat: Chat, signal?: AbortSignal): Answer | Promise<Answer>;
 }
 
 /** The guard rule a tool the `acts` table does not name is held to: code from anywhere could be behind it. */
@@ -151,16 +155,15 @@ export function relay(options: RelayOptions) {
         ...(hooks.prepare ? { prepareArguments: (args: unknown) => hooks.prepare!((args ?? {}) as Record<string, unknown>, chat) } : {}),
         async execute(_id: string, params: Record<string, unknown>, signal?: AbortSignal) {
           const given = params ?? {};
-          const sent = hooks.arguments ? await hooks.arguments(given, chat) : given;
-          let result;
           try {
-            result = await mcp.callTool(tool.name, sent, signal);
+            const sent = hooks.arguments ? await hooks.arguments(given, chat, signal) : given;
+            const parts = partsOf(await mcp.callTool(tool.name, sent, signal));
+            return hooks.answer ? await hooks.answer(parts, given, chat, signal) : { content: parts, details: {} };
           } catch (e) {
+            // Nothing answers, at the call or at what a hook sends or fetches beside it.
             if (e instanceof NotAnswering) throw new Error(notRunning);
             throw e;
           }
-          const parts = partsOf(result);
-          return hooks.answer ? await hooks.answer(parts, given, chat) : { content: parts, details: {} };
         },
       });
     }

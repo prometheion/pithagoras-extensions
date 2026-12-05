@@ -10,6 +10,10 @@
     python3 client.py gametest [--name platformer] [--out DIR] build a small platformer, play it (game_input,
                                                                game_state) and run passing and failing playtests,
                                                                headless and visible
+    python3 client.py importtest [--name imports] [--out DIR]  bring a PNG, an OGG, a GLB and a font into a project as
+                                                               the Pithagoras portal does (import_file), and as the
+                                                               panel's Upload files does, check that Godot loads and
+                                                               uses each, and take one out again (export_file)
 
 The server comes from GODOT_SERVER_URL (default http://127.0.0.1:3880) and the token from GODOT_SERVER_TOKEN, or
 --url / --token. The server is on a network of its own, which only the Pithagoras portal reaches, so run this where
@@ -21,10 +25,15 @@ import argparse
 import base64
 import json
 import os
+import shutil
+import struct
+import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import zlib
 
 
 class MCP:
@@ -43,6 +52,18 @@ class MCP:
         if "error" in msg:
             raise RuntimeError(f"{method}: {msg['error'].get('message')}")
         return msg["result"]
+
+    def http(self, method, route, body=None):
+        """A request to the server's own routes beside /mcp, with the token: (status, body). A body goes as it is."""
+        headers = {"Authorization": f"Bearer {self.token}"}
+        if body is not None:
+            headers["Content-Type"] = "application/octet-stream"
+        req = urllib.request.Request(self.url[: -len("/mcp")] + route, body, headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
 
     def call(self, tool, args=None):
         """(ok, parsed text result or error text, [(base64, mime)] images)"""
@@ -514,15 +535,164 @@ def gametest(e, name):
     return name, failed
 
 
+def png(w, h, rgb):
+    """A PNG of one colour, w x h."""
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    rows = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+
+
+def crate_glb():
+    """A binary glTF of a cube with a brown material: one node, one mesh."""
+    pos = [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]
+    idx = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3]
+    points = b"".join(struct.pack("<3f", *p) for p in pos)
+    indices = struct.pack(f"<{len(idx)}H", *idx)
+    data = points + indices + b"\0" * (-len(indices) % 4)
+    gltf = {"asset": {"version": "2.0", "generator": "godot-server client.py"}, "scene": 0,
+            "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": "Crate"}],
+            "meshes": [{"name": "Crate", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+            "materials": [{"name": "Wood", "pbrMetallicRoughness": {"baseColorFactor": [0.6, 0.4, 0.2, 1]}}],
+            "buffers": [{"byteLength": len(data)}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(points), "target": 34962},
+                            {"buffer": 0, "byteOffset": len(points), "byteLength": len(indices), "target": 34963}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(pos), "type": "VEC3",
+                           "min": [-1, -1, -1], "max": [1, 1, 1]},
+                          {"bufferView": 1, "componentType": 5123, "count": len(idx), "type": "SCALAR"}]}
+    js = json.dumps(gltf, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    body = struct.pack("<I4s", len(js), b"JSON") + js + struct.pack("<I4s", len(data), b"BIN\0") + data
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body
+
+
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"   # in the image (fonts-dejavu-core)
+
+CHECK_IMPORTS_GD = '''var tex = load("res://art/hero.png")
+var snd = load("res://sfx/beep.ogg")
+var font = load("res://fonts/DejaVuSans.ttf")
+var scene = load("res://models/crate.glb")
+var crate = scene.instantiate()
+var meshes = crate.find_children("*", "MeshInstance3D", true, false)
+var out = {"texture": [tex.get_class(), tex.get_width(), tex.get_height()], "sound": [snd.get_class(), snd.get_length()],
+	"font": [font.get_class(), font.get_font_name()],
+	"model": [scene.get_class(), crate.get_class(), meshes.size(), meshes[0].mesh.get_surface_count() if meshes.size() else 0]}
+crate.free()
+return out'''
+
+
+def importtest(e, name):
+    """Files into a project as the Pithagoras portal brings them (each sent as it is to /api/files/stage, then
+    import_file names it) and as the panel's Upload files does (/api/files/upload): a texture, a sound, a font and a
+    glTF model, imported by the editor at once, then loaded, instanced and used in a scene that runs; a replaced
+    texture imported again; a broken image and a file Godot loads nothing from, said as such; and a file taken out
+    again (export_file, then /api/files/download), byte for byte."""
+    S, mcp = e.step, e.mcp
+    assets = os.path.join(e.out, "assets")
+    os.makedirs(assets, exist_ok=True)
+    files = {"hero.png": png(64, 48, (220, 60, 60)), "hero-big.png": png(128, 96, (60, 90, 220)), "crate.glb": crate_glb(),
+             "broken.png": b"\x89PNG\r\n\x1a\n this is not a picture", "level.bin": bytes(range(256)) * 4}
+    for n, data in files.items():
+        with open(os.path.join(assets, n), "wb") as f:
+            f.write(data)
+    ogg = os.path.join(assets, "beep.ogg")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                    "-c:a", "libvorbis", ogg], check=True)
+    shutil.copy(FONT, os.path.join(assets, "DejaVuSans.ttf"))
+
+    def staged(file):
+        """Sends a file as the portal does; the id the server answers."""
+        with open(os.path.join(assets, file), "rb") as f:
+            status, body = mcp.http("POST", "/api/files/stage", f.read())
+        answer = json.loads(body)
+        if status != 200:
+            raise RuntimeError(f"stage {file}: {status} {answer}")
+        return answer["staged"]
+
+    def imports(file, to, want):
+        return S("import_file", {"staged": staged(file), "to": to, "name": file},
+                 check=lambda r: None if isinstance(r, str) and all(w in r for w in want) else f"{r!r} lacks {want}")
+
+    S("ping")
+    projects = S("list_projects")
+    existing = {p["name"] for p in projects.get("projects", [])} if isinstance(projects, dict) else set()
+    base, i = name, 2
+    while name in existing:
+        name, i = f"{base}-{i}", i + 1
+    S("new_project", {"name": name, "template": "3d"}, check=lambda r: None if r["opened"]["project"] == name else "did not open")
+    imports("hero.png", "res://art/", ["res://art/hero.png: CompressedTexture2D, 1"])
+    imports("beep.ogg", "res://sfx/", ["res://sfx/beep.ogg: AudioStreamOggVorbis, "])
+    imports("DejaVuSans.ttf", "res://fonts/", ["res://fonts/DejaVuSans.ttf: FontFile, "])
+    imports("crate.glb", "res://models/", ["res://models/crate.glb: PackedScene, "])
+    imports("hero-big.png", "res://art/hero.png", ["res://art/hero.png: CompressedTexture2D, ", "(it replaced the file that was there)"])
+    imports("broken.png", "res://art/", ["res://art/broken.png: 30 bytes, not imported: "])
+    imports("level.bin", "res://data/level.bin", ["res://data/level.bin: 1.0 KB, kept as a plain file"])
+    S("import_file", {"path": "assets/hero.png"}, expect_error=True,
+      check=lambda t: None if "import_file takes the file the Pithagoras portal reads" in t else t)
+    S("import_file", {"staged": staged("hero.png"), "to": "res://", "name": "project.godot"}, expect_error=True,
+      check=lambda t: None if "project.godot is managed by the editor" in t else t)
+    S("list_files", {"path": "res://", "include_meta": True},
+      check=lambda r: None if {"res://art/hero.png.import", "res://sfx/beep.ogg.import", "res://fonts/DejaVuSans.ttf.import",
+                                "res://models/crate.glb.import"} <= {x["path"] for x in r["entries"]} else f"{r}")
+    S("execute_gdscript", {"code": CHECK_IMPORTS_GD},
+      check=lambda r: None if r["return"]["texture"] == ["CompressedTexture2D", 128, 96]
+      and r["return"]["sound"][0] == "AudioStreamOggVorbis" and abs(r["return"]["sound"][1] - 1.0) < 0.05
+      and r["return"]["font"] == ["FontFile", "DejaVu Sans"]
+      and r["return"]["model"][:2] == ["PackedScene", "Node3D"] and r["return"]["model"][2] >= 1 else f"{r}")
+
+    # Used in the scene: the model instanced, the picture on a sprite, the sound on a player, the font on a label.
+    S("open_scene", {"path": "res://main.tscn"})
+    S("add_node", {"scene": "res://models/crate.glb", "name": "Crate", "properties": {"position": [0, 1, 0]}})
+    S("add_node", {"type": "Sprite3D", "name": "Hero", "properties": {"texture": "res://art/hero.png", "position": [2.5, 1, 0],
+                                                                     "pixel_size": 0.02}})
+    S("add_node", {"type": "AudioStreamPlayer", "name": "Beep", "properties": {"stream": "res://sfx/beep.ogg"}})
+    S("add_node", {"type": "Label3D", "name": "Title", "properties": {"text": "Imported", "font": "res://fonts/DejaVuSans.ttf",
+                                                                    "font_size": 96, "position": [0, 3, 0]}})
+    S("save_scene")
+    S("get_scene_tree", check=lambda r: None if "res://models/crate.glb" in json.dumps(r) or "Crate" in json.dumps(r) else f"{r}")
+    S("screenshot", {"target": "3d"}, save="imports-3d.png")
+    S("run_project", check=lambda r: None if r["playing"] and not r["errors"] else f"{r}")
+    time.sleep(2)
+    S("screenshot", {"target": "game"}, save="imports-game.png")
+    S("stop")
+
+    # The panel's Upload files: one request, the same import.
+    q = urllib.parse.urlencode({"to": "res://ui/", "name": "button.png"})
+    t0 = time.time()
+    status, body = mcp.http("POST", f"/api/files/upload?{q}", png(32, 32, (40, 200, 90)))
+    answer = json.loads(body)
+    ok = status == 200 and answer.get("line", "").startswith("res://ui/button.png: CompressedTexture2D, ")
+    e.results.append({"tool": "panel upload", "ok": ok, "ms": int((time.time() - t0) * 1000), "problem": None if ok else f"{status} {answer}", "saved": None})
+    print(f"{time.strftime('%H:%M:%S')} {'ok' if ok else 'FAIL':4} panel upload      {answer.get('line', answer)}")
+
+    # Taken out again: export_file says which file and how large; the bytes are fetched as the portal fetches them.
+    said = S("export_file", {"from": "res://art/hero.png"},
+             check=lambda r: None if r == {"path": "res://art/hero.png", "bytes": len(files["hero-big.png"])} else f"{r}")
+    t0 = time.time()
+    status, body = mcp.http("GET", "/api/files/download?" + urllib.parse.urlencode({"path": "res://art/hero.png"}))
+    ok = status == 200 and body == files["hero-big.png"] and isinstance(said, dict)
+    e.results.append({"tool": "download", "ok": ok, "ms": int((time.time() - t0) * 1000), "problem": None if ok else f"{status}, {len(body)} bytes", "saved": None})
+    print(f"{time.strftime('%H:%M:%S')} {'ok' if ok else 'FAIL':4} download          {len(body)} bytes, the bytes that were imported: {ok}")
+    S("export_file", {"from": "res://art"}, expect_error=True)
+
+    failed = [r for r in e.results if not r["ok"]]
+    print(f"{time.strftime('%H:%M:%S')} DONE project={name} steps={len(e.results)} passed={len(e.results) - len(failed)} "
+          f"failed={len(failed)}")
+    with open(os.path.join(e.out, "importtest-results.json"), "w") as f:
+        json.dump({"project": name, "results": e.results}, f, indent=1)
+    return name, failed
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["tools", "call", "e2e", "gametest"])
+    ap.add_argument("command", choices=["tools", "call", "e2e", "gametest", "importtest"])
     ap.add_argument("tool", nargs="?")
     ap.add_argument("args", nargs="?", default="{}")
     ap.add_argument("--url", default=os.environ.get("GODOT_SERVER_URL", "http://127.0.0.1:3880"))
     ap.add_argument("--token", default=os.environ.get("GODOT_SERVER_TOKEN", ""))
     ap.add_argument("--save", help="call: write the first returned image here")
-    ap.add_argument("--name", help="e2e / gametest: project name (a suffix is added if it exists)")
+    ap.add_argument("--name", help="e2e / gametest / importtest: project name (a suffix is added if it exists)")
     ap.add_argument("--out", default="e2e-out", help="e2e: folder for screenshots and results")
     ap.add_argument("--no-switch", action="store_true", help="e2e: skip the open_project round trip")
     a = ap.parse_args()
@@ -544,6 +714,8 @@ def main():
     print(f"{time.strftime('%H:%M:%S')} connected to {info['serverInfo']['name']} {info['serverInfo']['version']} at {mcp.url}")
     if a.command == "gametest":
         _, failed = gametest(E2E(mcp, a.out), a.name or "platformer")
+    elif a.command == "importtest":
+        _, failed = importtest(E2E(mcp, a.out), a.name or "imports")
     else:
         _, failed = E2E(mcp, a.out).run(a.name or "coin-chase", switch=not a.no_switch)
     sys.exit(1 if failed else 0)

@@ -1,7 +1,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import net from "node:net";
@@ -146,6 +146,36 @@ test("the relayed tools as the portal lists them in Settings → Tools and gives
   server.answers.set("ping", { content: [{ type: "text", text: '{"server": "godot-server"}' }], isError: false });
   const result = await tools.godot_ping.execute("call-1", {}, undefined);
   assert.deepEqual(result.content, [{ type: "text", text: '{"server": "godot-server"}' }]);
+});
+
+test("import_file sends a file of the chat's folder, read through the portal's own files, as it is; export_file writes one back there", async () => {
+  const tools = chatTools("chat-1");
+  // What the portal's guard reads of them: each act a rule of its own.
+  const { declaredGuard } = await import(from("core/server/dist/pi/guard.js"));
+  assert.deepEqual(declaredGuard(tools.godot_import_file), { outside: true, reaches: [], acts: ["upload"] });
+  assert.deepEqual(declaredGuard(tools.godot_export_file), { outside: true, reaches: [], acts: ["persist"] });
+  const folder = realpathSync(process.env.WORKSPACE_ROOT!);
+  const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from([0, 1, 2, 255, 0])]);
+  mkdirSync(path.join(folder, "art"), { recursive: true });
+  writeFileSync(path.join(folder, "art/hero.png"), png);
+  server.answers.set("import_file", { content: [{ type: "text", text: "res://art/hero.png: CompressedTexture2D, 13 bytes" }], isError: false });
+  const imported = await tools.godot_import_file.execute("call-2", { path: "art/hero.png", to: "res://art/" }, undefined);
+  assert.deepEqual(imported.content, [{ type: "text", text: "res://art/hero.png: CompressedTexture2D, 13 bytes" }]);
+  const args = server.seen.filter((s) => s.method === "tools/call" && s.params.name === "import_file").at(-1)!.params.arguments;
+  assert.deepEqual([args.to, args.name, args.path], ["res://art/", "hero.png", undefined]);
+  const sent = server.staged.get(args.staged)!;
+  assert.deepEqual(sent.bytes, png, "the file's bytes, as they are");
+  assert.equal(sent.headers.authorization, `Bearer ${token()}`);
+  await assert.rejects(tools.godot_import_file.execute("call-3", { path: "../elsewhere.png" }, undefined), /^Error: \.\.\/elsewhere\.png is not in this chat's folder/);
+  await assert.rejects(tools.godot_import_file.execute("call-4", { path: "art/none.png" }, undefined), /^Error: There is no file art\/none\.png in this chat's folder\.$/);
+
+  server.project.set("res://art/hero.png", png);
+  server.answers.set("export_file", { content: [{ type: "text", text: JSON.stringify({ path: "res://art/hero.png", bytes: png.length }) }], isError: false });
+  const saved = await tools.godot_export_file.execute("call-5", { from: "res://art/hero.png", path: "exports/" }, undefined);
+  assert.deepEqual(saved.details, { files: [{ path: "exports/hero.png" }] });
+  assert.deepEqual(readFileSync(path.join(folder, "exports/hero.png")), png, "written through the portal's own files");
+  const again = await tools.godot_export_file.execute("call-6", { from: "res://art/hero.png", path: "exports/" }, undefined);
+  assert.deepEqual(again.details, { files: [{ path: "exports/hero (2).png" }] }, "beside the first, never over it");
 });
 
 test("the stream reaches the server through the portal's upgrade, without its Origin and with the server's token", async () => {

@@ -113,7 +113,7 @@ export function godotCalls(portal: ServerPortal, server: GodotServer): Record<st
     }
     if (opened.size > MAX_FILE) {
       closeSync(opened.fd);
-      throw new Error(`${given} is ${sizeOf(opened.size)}: import_file takes files up to ${sizeOf(MAX_FILE)}.`);
+      throw new Error(`${given} is ${opened.size} bytes, over the ${MAX_FILE} bytes (256 MB) import_file takes.`);
     }
     return { name: path.basename(rel), opened };
   }

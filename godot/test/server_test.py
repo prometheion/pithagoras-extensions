@@ -386,7 +386,7 @@ class Imports(unittest.TestCase):
         with open(server.staged_file(staged(PNG)), "rb") as f:
             self.assertEqual(f.read(), PNG)
         body = io.BytesIO(b"never read")
-        with self.assertRaisesRegex(server.ToolError, r"a file is at most 256\.0 MB here; this one is 256\.0 MB"):
+        with self.assertRaisesRegex(server.ToolError, r"a file is at most 268435456 bytes \(256 MB\) here; this one is 268435457 bytes"):
             server.stage_body(body, server.MAX_IMPORT + 1)
         self.assertEqual(body.tell(), 0)
         before = set(os.listdir(server.STAGED))
@@ -410,7 +410,7 @@ class Imports(unittest.TestCase):
         with open(big, "wb") as f:
             f.truncate(server.MAX_IMPORT + 1)
         self.assertEqual(call("export_file", {"from": "res://big.bin"})["content"][0]["text"],
-                         "res://big.bin is 256.0 MB; export_file takes files up to 256.0 MB")
+                         "res://big.bin is 268435457 bytes, over the 268435456 bytes (256 MB) export_file takes")
         self.assertIn("no such file", call("export_file", {"from": "res://nope.png"})["content"][0]["text"])
 
 

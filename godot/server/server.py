@@ -977,7 +977,7 @@ def stage_body(rfile, n):
     """Writes a request body of n bytes to a staged file and returns its id. A staged file no call took within an hour
     is removed with the next one."""
     if not 0 <= n <= MAX_IMPORT:
-        raise ToolError(f"a file is at most {human(MAX_IMPORT)} here; this one is {human(n)}")
+        raise ToolError(f"a file is at most {MAX_IMPORT} bytes (256 MB) here; this one is {n} bytes")
     os.makedirs(STAGED, exist_ok=True)
     for old in os.listdir(STAGED):
         try:
@@ -1459,7 +1459,7 @@ def t_export_file(a, ctx):
         raise ToolError(f"{res} is a folder; export_file copies one file")
     size = os.path.getsize(full)
     if size > MAX_IMPORT:
-        raise ToolError(f"{res} is {human(size)}; export_file takes files up to {human(MAX_IMPORT)}")
+        raise ToolError(f"{res} is {size} bytes, over the {MAX_IMPORT} bytes (256 MB) export_file takes")
     return {"path": res, "bytes": size}
 
 

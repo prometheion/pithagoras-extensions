@@ -119,7 +119,7 @@ test("a file outside the chat's folder, one that is not there, a folder, one the
   // One byte over the limit, and nothing on the disk: a sparse file.
   writeFileSync(path.join(fake.chatDir, "huge.glb"), "");
   truncateSync(path.join(fake.chatDir, "huge.glb"), MAX_FILE + 1);
-  await assert.rejects(run({ path: "huge.glb" }), /^Error: huge\.glb is 256\.0 MB: import_file takes files up to 256\.0 MB\.$/);
+  await assert.rejects(run({ path: "huge.glb" }), /^Error: huge\.glb is 268435457 bytes, over the 268435456 bytes \(256 MB\) import_file takes\.$/);
   assert.deepEqual(sent(), [], "Godot was asked nothing");
   assert.equal(server.staged.size, stagedBefore, "and sent nothing");
 });

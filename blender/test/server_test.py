@@ -1,10 +1,13 @@
 """The Blender server's own code, run with a stand-in for bpy: what does not need Blender to be told apart. How the
 agent's code is run and told (execute_code), how a job of the HTTP threads is run on the main thread, where the log
-goes, and that the tools it lists are the ones server/tools.json has. What needs Blender, its scenes and its frames, is
+goes, which files an export says it wrote and how the portal fetches them, and that the tools it lists are the ones
+server/tools.json has. What needs Blender, its scenes and its frames, is
 the image's to show (scripts/viewport-blender.py).
 
     python3 blender/test/server_test.py
 """
+import http.client
+import http.server
 import importlib.util
 import io
 import json
@@ -15,6 +18,7 @@ import tempfile
 import threading
 import types
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.path.join(HERE, "..", "server", "server.py")
@@ -94,6 +98,85 @@ class ExecuteCode(unittest.TestCase):
         self.assertEqual(answer["result"], {"output": "the code\n"})
         self.assertIn("scene summary failed", sys.__stdout__.getvalue())
         self.assertTrue(any("scene summary failed" in line for line in server.STATE["log"]), "and to the viewer's log")
+
+
+class Export(unittest.TestCase):
+    """What an export says it wrote: the file, and beside it what the exporter wrote with it, and nothing else."""
+
+    def setUp(self):
+        self.folder = os.path.join(server.DATA, "exports")
+        os.makedirs(self.folder, exist_ok=True)
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.folder))
+        self.addCleanup(lambda: delattr(bpy, "ops"))
+
+    def exporter(self, *names):
+        """An exporter that writes the file it is given and, beside it, `names`."""
+        def write(filepath, **_):
+            for name in (os.path.basename(filepath),) + names:
+                full = os.path.join(os.path.dirname(filepath), name)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "wb") as f:
+                    f.write(name.encode())
+        return write
+
+    def test_an_export_names_the_file_and_what_it_wrote_beside_it(self):
+        bpy.ops = types.SimpleNamespace(export_scene=types.SimpleNamespace(gltf=self.exporter("scene.bin", "textures/wood.png")))
+        # Files that were there and that the export leaves as they are: not its own. One it writes over is.
+        for name, data in (("old.glb", b"old"), ("scene.bin", b"stale"), (".hidden", b"h")):
+            with open(os.path.join(self.folder, name), "wb") as f:
+                f.write(data)
+        answer = call("export", format="gltf", path="exports/scene.gltf")
+        self.assertEqual(answer["status"], "success", answer)
+        self.assertEqual(answer["result"], {"path": os.path.join(os.path.realpath(server.DATA), "exports", "scene.gltf"), "bytes": 10, "files": [
+            {"path": "exports/scene.gltf", "bytes": 10}, {"path": "exports/scene.bin", "bytes": 9},
+            {"path": "exports/textures/wood.png", "bytes": 17}]})
+
+    def test_an_export_of_one_file_names_that_one_also_where_it_wrote_over_one_alike(self):
+        bpy.ops = types.SimpleNamespace(export_scene=types.SimpleNamespace(gltf=self.exporter()))
+        call("export", format="glb", path="exports/cube.glb")
+        answer = call("export", format="glb", path="exports/cube.glb")
+        self.assertEqual(answer["result"]["files"], [{"path": "exports/cube.glb", "bytes": 8}])
+
+
+class Download(unittest.TestCase):
+    """GET /api/files/download: a file of the data folder as it is, for the portal, with the token; nothing outside it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Viewer)
+        threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+        os.makedirs(os.path.join(server.DATA, "exports"), exist_ok=True)
+        with open(os.path.join(server.DATA, "exports", "cube glb.glb"), "wb") as f:
+            f.write(b"glTF\x02\x00\x00\x00\xff\n\r\x00")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.http.shutdown()
+        cls.http.server_close()
+
+    def get(self, path, token="token"):
+        c = http.client.HTTPConnection("127.0.0.1", self.http.server_address[1], timeout=10)
+        c.request("GET", "/api/files/download?path=" + urllib.parse.quote(path), headers={"Authorization": f"Bearer {token}"})
+        r = c.getresponse()
+        return r.status, dict(r.getheaders()), r.read()
+
+    def test_a_file_of_the_data_folder_comes_as_it_is(self):
+        status, headers, body = self.get("exports/cube glb.glb")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"glTF\x02\x00\x00\x00\xff\n\r\x00")
+        self.assertEqual(headers["Content-Type"], "application/octet-stream")
+        self.assertEqual(headers["Content-Length"], str(len(body)))
+        self.assertEqual(headers["Content-Disposition"], "attachment; filename*=UTF-8''cube%20glb.glb")
+
+    def test_nothing_outside_the_data_folder_no_folder_and_nothing_without_the_token(self):
+        outside = tempfile.NamedTemporaryFile(dir=os.path.dirname(server.DATA), delete=False)
+        self.addCleanup(os.remove, outside.name)
+        for path in ("../" + os.path.basename(outside.name), outside.name, "exports", "", "exports/none.glb"):
+            with self.subTest(path=path):
+                status, _, body = self.get(path)
+                self.assertEqual(status, 404)
+                self.assertEqual(json.loads(body), {"error": f"no such file: {path}"})
+        self.assertEqual(self.get("exports/cube glb.glb", token="wrong")[0], 401)
 
 
 class Tools(unittest.TestCase):

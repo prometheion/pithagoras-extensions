@@ -10,7 +10,11 @@
  * README says what), and yet it can read and change the projects, and what it prints comes back to the chat. So once a conversation has read
  * something that looks like a prompt injection, the guard asks the person before it runs, or refuses it where nobody
  * is there to answer (`upload`); for a script run by its path, about the script's code and args, which are read before
- * the guard looks (server/calls.ts). The other tools read the scene, or write only in the container's data folder.
+ * the guard looks (server/calls.ts). The other tools read the scene, or write in the container's data folder; a render
+ * and an export are copied into the chat's folder as well, but only into a folder of their own (blender-renders/,
+ * blender-exports/), held to what the agent may use, under names the portal makes (an export of several files keeps
+ * theirs, in a folder of its own named by the portal, none of them hidden): never where the agent's instructions or
+ * tools are loaded from, so not `persist`.
  */
 
 /** Marks a text to be translated where it is shown: a label kept in a table. */

@@ -80,7 +80,7 @@ The server's MCP tools, as tools of the extension's own, in every chat:
 | `blender_execute_code` | Python with `bpy` in Blender, written inline or a script in the chat's folder run by its path, printing what it prints |
 | `blender_preview` | A quick Workbench render, returned as a picture |
 | `blender_render` | A full render (Cycles, EEVEE or Workbench), saved, shown to you in the chat and returned as a picture |
-| `blender_export` | Exports the scene: glb, gltf, fbx, obj, usd or stl |
+| `blender_export` | Exports the scene (glb, gltf, fbx, obj, usd or stl) into the chat's folder, where you see it and other tools take it |
 | `blender_list_projects`, `blender_open_file`, `blender_save_file`, `blender_new_scene` | The projects in `scenes/` |
 
 A script the agent writes once and edits goes to `blender_execute_code` by its `path`, in place of code written into
@@ -93,9 +93,17 @@ A render is yours as well as the model's: the extension puts the picture in the 
 and the call gives it to the chat as any tool gives a file, so it is drawn under the call, opens in the picture viewer
 and is among voice mode's pictures. The model still gets it, unless it asked for none (`return_image: false`).
 
+An export is the agent's to use as well as yours to see. Blender writes it in its data folder, and the extension copies
+it into the chat's folder, in `blender-exports/`, under a name of its own (`export-20261205-142233-3fa9c1.glb`); the call
+gives it to the chat, and tells the model where it is. Its bytes go from Blender to the portal as they are, never through
+the model as base64, up to 256 MB in all. The agent can hand it to any tool that takes a file of the chat's: Godot's
+`godot_import_file` brings it into the open project. For Godot and the web, glb is the one to use: one file, with its
+textures inside. An export of several files (a `.gltf` with its `.bin` and textures, an `.obj` with its `.mtl`) is copied
+as a folder of its own, each file under the name the others refer to it by.
+
 They are on by default. Settings → Tools lists them under **@pithagoras/blender**, where they can be switched off or made
 lazy for every chat, and each chat, agent, project or mode can switch them its own way. Their descriptions and the
-instructions cost about 0.8k tokens in every request. Switched off or uninstalled, the extension's tools leave every
+instructions cost about 0.9k tokens in every request. Switched off or uninstalled, the extension's tools leave every
 list and every chat.
 
 What the model is told of them comes with the extension (`server/tools.json`), not from the running server: Blender runs
@@ -144,9 +152,13 @@ Don't add an MCP server named `blender` beside it: its tools would have the same
   that is what you are shown when it asks you about it after a suspected prompt injection, and what runs. Shown no path,
   the guard cannot keep a place secrets are kept from somebody who is not the primary user by its name, so the
   extension runs only a `.py` file in no hidden folder, which none of those places is.
-- **A render is written for you as the agent may write.** Its folder in the chat's folder, `blender-renders/`, is held
-  to what the chat's agent may use: a folder closed to the agent that it renamed onto the name, or a link, is refused,
-  and the render is then the model's only.
+- **A render or an export is written for you as the agent may write.** Its folder in the chat's folder,
+  `blender-renders/` or `blender-exports/`, is held to what the chat's agent may use: a folder closed to the agent that it
+  renamed onto the name, or a link, is refused, and the render is then the model's only, the export Blender's only. The
+  file gets a name the portal makes, never one Blender or the agent chose. An export of several files keeps the names
+  they refer to each other by, inside a folder the portal names, and is refused where Blender names one outside that
+  folder or hidden: Blender runs the agent's code, so what it says it wrote is not taken on trust. None of it is a place
+  the agent's instructions or tools are loaded from.
 
 ## Data
 

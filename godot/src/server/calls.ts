@@ -1,12 +1,10 @@
 import { closeSync, createReadStream } from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import type { Chat, OpenedFile, ServerPortal } from "@pithagoras/extension-api/server";
 import { inChatFolder, refusal } from "../../../shared/chat-folder";
-import type { Reach } from "../../../shared/docker-api";
-import { NotAnswering } from "../../../shared/mcp";
 import type { CallHooks, Part } from "../../../shared/relay";
+import { ask, failure, sizeOf, type AppServer } from "../../../shared/server-request";
 
 /**
  * What the extension does around a call of Godot's tools, in the chat it is made in (shared/relay.ts, `calls`): the
@@ -32,71 +30,9 @@ import type { CallHooks, Part } from "../../../shared/relay";
 /** The largest file import_file and export_file carry: the server's own limit (server.py, MAX_IMPORT). */
 export const MAX_FILE = 256 * 1024 ** 2;
 
-/** Where the portal reaches the Godot server, and its token. */
-export interface GodotServer {
-  address: () => Promise<Reach>;
-  token: () => string;
-}
-
-/** A size as people read it: 512 bytes, 48.2 KB, 1.4 MB. */
-export function sizeOf(n: number): string {
-  if (n < 1024) return `${n} bytes`;
-  const [value, unit] = n < 1024 ** 2 ? [n / 1024, "KB"] : [n / 1024 ** 2, "MB"];
-  return `${value.toFixed(1)} ${unit}`;
-}
-
-/** The errors of a request that never reached the server: nothing listens, or there is no way to it. */
-const UNREACHED = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN"]);
-
-export function godotCalls(portal: ServerPortal, server: GodotServer): Record<string, CallHooks> {
+export function godotCalls(portal: ServerPortal, server: AppServer): Record<string, CallHooks> {
   /** What the chat's agent may use, as the portal holds `files` to it for that chat. */
   const use = (chat: Chat) => ({ likeParent: true, chats: [chat.id] });
-
-  /**
-   * One request to the server, with its token, and with `body` (a file's bytes, `length` of them, from `stream`) where
-   * there is one: the answer's status and body, at most `max` bytes of it. A server that cannot be reached is
-   * NotAnswering.
-   */
-  async function ask(method: string, where: string, body: { stream?: Readable; length: number } | undefined, max: number, signal?: AbortSignal): Promise<{ status: number; data: Buffer }> {
-    let at: Reach;
-    try {
-      at = await server.address();
-    } catch (e) {
-      body?.stream?.destroy();
-      throw new NotAnswering(`The server cannot be reached: ${(e as Error).message}`);
-    }
-    return new Promise((resolve, reject) => {
-      const headers: http.OutgoingHttpHeaders = { authorization: `Bearer ${server.token()}` };
-      if (body) Object.assign(headers, { "content-type": "application/octet-stream", "content-length": body.length });
-      const request = http.request({ host: at.host, port: at.port, path: where, method, headers, signal }, (answer) => {
-        const chunks: Buffer[] = [];
-        let got = 0;
-        answer.on("data", (chunk: Buffer) => {
-          got += chunk.length;
-          if (got > max) return void request.destroy(new Error(`the server sent more than ${sizeOf(max)}`));
-          chunks.push(chunk);
-        });
-        answer.on("end", () => resolve({ status: answer.statusCode ?? 0, data: Buffer.concat(chunks) }));
-        answer.on("error", reject);
-      });
-      request.on("error", (e: NodeJS.ErrnoException) => {
-        body?.stream?.destroy();
-        reject(UNREACHED.has(e.code ?? "") ? new NotAnswering(`Nothing answers at ${at.host}:${at.port}: ${e.message}`) : e);
-      });
-      if (!body?.stream) return void request.end();
-      body.stream.on("error", (e) => request.destroy(e));
-      body.stream.pipe(request);
-    });
-  }
-
-  /** What the server said went wrong, from its JSON answer ({"error": ...}), or its status. */
-  const failure = (answer: { status: number; data: Buffer }): string => {
-    try {
-      return (JSON.parse(answer.data.toString("utf8")) as { error?: string }).error ?? `the server answered ${answer.status}`;
-    } catch {
-      return `the server answered ${answer.status}`;
-    }
-  };
 
   /** The file `given` names, opened as the chat's agent would open it: its name, and the file. */
   function open(chat: Chat, given: string): { name: string; opened: OpenedFile } {
@@ -124,7 +60,7 @@ export function godotCalls(portal: ServerPortal, server: GodotServer): Record<st
     let stream: Readable | undefined;
     if (opened.size) stream = createReadStream("", { fd: opened.fd, start: 0, end: opened.size - 1 });
     else closeSync(opened.fd);
-    const answer = await ask("POST", "/api/files/stage", { stream, length: opened.size }, 64 * 1024, signal);
+    const answer = await ask(server, "POST", "/api/files/stage", { stream, length: opened.size }, 64 * 1024, signal);
     if (answer.status !== 200) throw new Error(`The file could not be sent to Godot: ${failure(answer)}`);
     return (JSON.parse(answer.data.toString("utf8")) as { staged: string }).staged;
   }
@@ -195,7 +131,7 @@ export function godotCalls(portal: ServerPortal, server: GodotServer): Record<st
       },
       async answer(parts, params, chat, signal) {
         const file = said<{ path: string; bytes: number }>(parts);
-        const answer = await ask("GET", `/api/files/download?path=${encodeURIComponent(file.path)}`, undefined, MAX_FILE, signal);
+        const answer = await ask(server, "GET", `/api/files/download?path=${encodeURIComponent(file.path)}`, undefined, MAX_FILE, signal);
         if (answer.status !== 200) throw new Error(`${file.path} could not be fetched from Godot: ${failure(answer)}`);
         const { folder, name } = destination(chat, params.path === undefined ? undefined : String(params.path), file.path.split("/").pop()!);
         let rel: string;

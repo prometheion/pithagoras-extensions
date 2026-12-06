@@ -1,0 +1,35 @@
+{
+  "name": "@pithagoras/draum",
+  "version": "0.1.0",
+  "description": "draum for Pithagoras: a three.js game engine shaped like Godot, made for agents. Installs the draum CLI for every agent, with skap's runtime, gives each chat the draum skill, and the agent starts the studio for you to play the game in the Browser",
+  "type": "module",
+  "keywords": ["pi-package", "pithagoras", "extension", "draum", "game-engine", "three.js", "games"],
+  "homepage": "https://github.com/prometheion/pithagoras-extensions/tree/main/draum#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prometheion/pithagoras-extensions.git",
+    "directory": "draum"
+  },
+  "bugs": {
+    "url": "https://github.com/prometheion/pithagoras-extensions/issues"
+  },
+  "pi": {},
+  "pithagoras": {
+    "client": "./web/client.js",
+    "style": "./web/client.css",
+    "server": "./server.js",
+    "requires": { "@pithagoras/skap": "^0.1.0" }
+  },
+  "files": ["web", "server.js", "README.md", "NOTICE", "LICENSE"],
+  "scripts": {
+    "build": "node build.mjs && tsc --noEmit -p .",
+    "test": "node --import tsx --test --test-timeout=60000 test/*.test.mts",
+    "test:portal": "node --import tsx --test --test-timeout=120000 test/portal/*.test.mts",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "react-icons": "5.7.0"
+  },
+  "publishConfig": { "access": "public" },
+  "license": "Apache-2.0"
+}

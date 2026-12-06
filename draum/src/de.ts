@@ -1,0 +1,47 @@
+import type { Plural } from "@pithagoras/extension-api";
+
+/**
+ * draum's texts in German, each by what the code says in English, the server half's sentences the page shows among
+ * them. What the agent is told (the skill) stays English, as pi's does, and so do draum's own words in the log.
+ */
+export const de: Record<string, string | Plural> = {
+  "A running studio has no password and listens on this machine only: anything on this machine can reach it while it runs.": "Ein laufendes Studio hat kein Passwort und lauscht nur auf diesem Rechner: Alles auf diesem Rechner erreicht es, solange es läuft.",
+  "Ask the agent for a game (a small platformer, say): it writes the game's files, runs it headless, looks at what it draws and playtests it.": "Bitte den Agenten um ein Spiel (etwa einen kleinen Platformer): Er schreibt die Dateien des Spiels, führt es headless aus, sieht sich an, was es zeichnet, und testet es durch Spielen.",
+  "Command": "Befehl",
+  "Could not reach the draum extension.": "Die draum-Erweiterung war nicht erreichbar.",
+  "draum": "draum",
+  "draum is a three.js game engine shaped like Godot, made for agents. Once it is installed, every chat's agent has the draum skill and the draum command, runs, draws and playtests the games it makes, and starts the studio for you to play and edit them.": "draum ist eine three.js-Spiel-Engine nach dem Vorbild von Godot, gemacht für Agenten. Sobald es installiert ist, hat der Agent jedes Chats den draum-Skill und den Befehl draum, führt die Spiele, die er macht, aus, zeichnet und testet sie, und startet das Studio, in dem du sie spielst und bearbeitest.",
+  "draum runs with skap's runtime, which is not installed: Install here installs it first.": "draum läuft mit der Laufzeit von skap, die nicht installiert ist: Installieren hier installiert sie zuerst.",
+  "Failed": "Fehlgeschlagen",
+  "Files": "Dateien",
+  "From": "Aus",
+  "Games run on the CPU, in a headless Chromium as the agent's own user: a first command takes a few seconds.": "Spiele laufen auf der CPU, in einem Headless-Chromium als eigener Benutzer des Agenten: Ein erster Befehl dauert ein paar Sekunden.",
+  "Good to know": "Gut zu wissen",
+  "Install": "Installieren",
+  "Install again": "Neu installieren",
+  "Install log": "Installationsprotokoll",
+  "Install, with skap's runtime": "Installieren, mit der Laufzeit von skap",
+  "Installed": "Installiert",
+  "Installed on": "Installiert am",
+  "Installing": "Wird installiert",
+  "Loading…": "Wird geladen…",
+  "Log": "Protokoll",
+  "Not installed": "Nicht installiert",
+  "Only the portal's own pages may change this.": "Nur die eigenen Seiten des Portals dürfen das ändern.",
+  "Only the portal's primary person installs or removes draum.": "Nur die Hauptperson des Portals installiert oder entfernt draum.",
+  "Open Settings → skap": "Einstellungen → skap öffnen",
+  "Playwright": "Playwright",
+  "Ready": "Bereit",
+  "Refresh": "Aktualisieren",
+  "Remove": "Entfernen",
+  "Remove draum here before you uninstall the extension, and skap's runtime on its own page: their files outlive the extensions.": "Entferne draum hier, bevor du die Erweiterung deinstallierst, und die Laufzeit von skap auf ihrer eigenen Seite: Ihre Dateien bleiben sonst nach den Erweiterungen zurück.",
+  "Remove draum?": "draum entfernen?",
+  "Removing": "Wird entfernt",
+  "skap, as draum uses it": "skap, wie draum es nutzt",
+  "Status": "Status",
+  "The draum command and its skill go from every chat; skap's runtime stays. Games the agents made stay where they are.": "Der Befehl draum und sein Skill verschwinden aus jedem Chat; die Laufzeit von skap bleibt. Spiele, die die Agenten gemacht haben, bleiben, wo sie sind.",
+  "This portal runs pi in containers (EXECUTOR={executor}): chats get the skill and the draum command only where pi runs on the host.": "Dieses Portal führt pi in Containern aus (EXECUTOR={executor}): Chats bekommen den Skill und den Befehl draum nur, wo pi auf dem Host läuft.",
+  "To play it or edit it with the agent, ask it to start the studio. It runs as a background job (the Terminal's Background tab), and the agent opens it in the Browser, or tells you its address there: http://127.0.0.1:3090, or the next free port.": "Um es zu spielen oder mit dem Agenten zu bearbeiten, bitte ihn, das Studio zu starten. Es läuft als Hintergrundjob (im Tab Hintergrund des Terminals), und der Agent öffnet es im Browser oder nennt dir seine Adresse dort: http://127.0.0.1:3090 oder den nächsten freien Port.",
+  "Update available": "Update verfügbar",
+  "Update to {wanted}": "Auf {wanted} aktualisieren",
+};

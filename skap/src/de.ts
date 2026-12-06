@@ -1,0 +1,46 @@
+import type { Plural } from "@pithagoras/extension-api";
+
+/**
+ * skap's texts in German, each by what the code says in English, the server half's sentences the page shows among
+ * them. What the agent is told (the skill) stays English, as pi's does, and so do skap's own words in the log.
+ */
+export const de: Record<string, string | Plural> = {
+  "A running viewer has no password and listens on this machine only: anything on this machine can reach it while it runs.": "Ein laufender Betrachter hat kein Passwort und lauscht nur auf diesem Rechner: Alles auf diesem Rechner erreicht ihn, solange er läuft.",
+  "Ask the agent for an asset (a chest with a lid that opens, say): it writes the file, renders it, looks at the pictures and checks it.": "Bitte den Agenten um ein Asset (etwa eine Truhe mit einem Deckel, der aufgeht): Er schreibt die Datei, rendert sie, sieht sich die Bilder an und prüft sie.",
+  "Command": "Befehl",
+  "Could not reach the skap extension.": "Die skap-Erweiterung war nicht erreichbar.",
+  "Failed": "Fehlgeschlagen",
+  "Files": "Dateien",
+  "From": "Aus",
+  "Good to know": "Gut zu wissen",
+  "Headless shell (revision)": "Headless Shell (Revision)",
+  "Install (about 0.3 GB on disk)": "Installieren (etwa 0,3 GB auf der Platte)",
+  "Install again": "Neu installieren",
+  "Install log": "Installationsprotokoll",
+  "Installed": "Installiert",
+  "Installed on": "Installiert am",
+  "Installing": "Wird installiert",
+  "Loading…": "Wird geladen…",
+  "Log": "Protokoll",
+  "Not installed": "Nicht installiert",
+  "Only the portal's own pages may change this.": "Nur die eigenen Seiten des Portals dürfen das ändern.",
+  "Only the portal's primary person installs or removes skap's runtime.": "Nur die Hauptperson des Portals installiert oder entfernt die Laufzeit von skap.",
+  "Packages unpacked": "Entpackte Pakete",
+  "Playwright": "Playwright",
+  "Ready": "Bereit",
+  "Refresh": "Aktualisieren",
+  "Remove": "Entfernen",
+  "Remove skap's runtime?": "Die Laufzeit von skap entfernen?",
+  "Remove the runtime here before you uninstall the extension: its files outlive the extension.": "Entferne die Laufzeit hier, bevor du die Erweiterung deinstallierst: Ihre Dateien bleiben sonst nach der Erweiterung zurück.",
+  "Removing": "Wird entfernt",
+  "Renders run on the CPU, in a headless Chromium as the agent's own user: a first command takes a few seconds.": "Gerendert wird auf der CPU, in einem Headless-Chromium als eigener Benutzer des Agenten: Ein erster Befehl dauert ein paar Sekunden.",
+  "skap": "skap",
+  "skap makes 3D game assets as plain three.js files. Once its runtime is installed, every chat's agent has the skap skill and the skap command, renders and checks what it makes, and starts the live viewer for you.": "skap macht 3D-Assets für Spiele als einfache three.js-Dateien. Sobald seine Laufzeit installiert ist, hat der Agent jedes Chats den skap-Skill und den Befehl skap, rendert und prüft, was er macht, und startet den Live-Betrachter für dich.",
+  "Status": "Status",
+  "System": "System",
+  "The skap command, its browser and the skill go from every chat. Files the agents made stay where they are.": "Der Befehl skap, sein Browser und der Skill verschwinden aus jedem Chat. Dateien, die die Agenten gemacht haben, bleiben, wo sie sind.",
+  "This portal runs pi in containers (EXECUTOR={executor}): chats get the skill and the skap command only where pi runs on the host.": "Dieses Portal führt pi in Containern aus (EXECUTOR={executor}): Chats bekommen den Skill und den Befehl skap nur, wo pi auf dem Host läuft.",
+  "To watch it live, ask the agent to start the viewer. It runs as a background job (the Terminal's Background tab), and the agent opens it in the Browser, or tells you its address there: http://127.0.0.1:3080, or the next free port.": "Um live zuzusehen, bitte den Agenten, den Betrachter zu starten. Er läuft als Hintergrundjob (im Tab Hintergrund des Terminals), und der Agent öffnet ihn im Browser oder nennt dir seine Adresse dort: http://127.0.0.1:3080 oder den nächsten freien Port.",
+  "Update available": "Update verfügbar",
+  "Update to {wanted}": "Auf {wanted} aktualisieren",
+};

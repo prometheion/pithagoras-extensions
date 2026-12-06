@@ -1,9 +1,9 @@
 # draum
 
-`@pithagoras/draum` gives every agent in the portal draum: a three.js game engine shaped like Godot (scenes of nodes,
-scripts, signals, input, sound), made for agents. A game is a folder of plain files, which the agent writes with its own
-file tools, and runs headless, draws, inspects and playtests with the `draum` command. It runs in the headless
-Chromium of skap's runtime, on the CPU, so it needs no GPU and no container.
+`@pithagoras/draum` gives every agent in the portal [draum](https://github.com/prometheion/draum): a three.js game
+engine shaped like Godot (scenes of nodes, scripts, signals, input, sound), made for agents. A game is a folder of plain
+files, which the agent writes with its own file tools, and runs headless, draws, inspects and playtests with the `draum`
+command. It runs in the headless Chromium of skap's runtime, on the CPU, so it needs no GPU and no container.
 
 There is no panel. The agent works in its shell and on the files, and when you want to play the game, or edit it with
 the agent, it starts draum's studio as a background job, which you open in the portal's Browser.

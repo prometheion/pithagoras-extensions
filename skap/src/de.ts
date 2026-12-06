@@ -14,7 +14,7 @@ export const de: Record<string, string | Plural> = {
   "From": "Aus",
   "Good to know": "Gut zu wissen",
   "Headless shell (revision)": "Headless Shell (Revision)",
-  "Install (about 0.4 GB on disk)": "Installieren (etwa 0,4 GB auf der Platte)",
+  "Install (about 0.3 GB on disk)": "Installieren (etwa 0,3 GB auf der Platte)",
   "Install again": "Neu installieren",
   "Install log": "Installationsprotokoll",
   "Installed": "Installiert",

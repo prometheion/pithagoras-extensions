@@ -1,8 +1,8 @@
 # skap
 
-`@pithagoras/skap` gives every agent in the portal skap: 3D game assets made as plain three.js files
-(`<name>.asset.js`), which the agent writes with its own file tools and renders, checks and exports with the `skap`
-command. Renders run in a headless Chromium on the CPU, so it needs no GPU and no container.
+`@pithagoras/skap` gives every agent in the portal [skap](https://github.com/prometheion/skap): 3D game assets made as
+plain three.js files (`<name>.asset.js`), which the agent writes with its own file tools and renders, checks and exports
+with the `skap` command. Renders run in a headless Chromium on the CPU, so it needs no GPU and no container.
 
 There is no panel. The agent works in its shell and on the files, as it does with any CLI, and when you want to watch
 an asset live it starts skap's viewer as a background job, which you open in the portal's Browser.
@@ -57,7 +57,7 @@ reach the agent through `skap feedback`. The agent stops it with `kill <pid>`, o
   Ubuntu 22.04, 24.04 and 26.04 with Playwright 1.65), as Pithagoras' image is, with `apt-get` and `dpkg-deb`. It was
   tested with the portal running as root, as it does in that image.
 - The network, for npm, Playwright's download hosts and the apt sources, while it installs. Nothing is fetched after.
-- About 0.4 GB on disk.
+- About 0.3 GB on disk.
 
 ## Where it is
 

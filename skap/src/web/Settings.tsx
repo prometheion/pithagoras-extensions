@@ -92,7 +92,7 @@ export function SkapSettings() {
         <div className="mt-3 flex flex-wrap gap-2">
           {(state.phase === "missing" || state.phase === "failed") && (
             <button type="button" disabled={working} onClick={() => void act(api.install)} className={primary}>
-              {t("Install (about 0.4 GB on disk)")}
+              {t("Install (about 0.3 GB on disk)")}
             </button>
           )}
           {state.phase === "outdated" && (

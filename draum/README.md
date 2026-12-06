@@ -43,7 +43,8 @@ draum skill goes too.
 Ask the agent to start the studio. It starts it from the chat's folder and leaves it running:
 
 ```bash
-mkdir -p .draum && draum dev <game folder> > .draum/dev.log 2>&1 & echo $!
+mkdir -p .draum
+draum dev <game folder> > .draum/dev.log 2>&1 & echo $!
 ```
 
 The job is in the Terminal's Background tab. The studio listens on `http://127.0.0.1:3090/` (or the next free port),

@@ -16,11 +16,13 @@ export const IN_THE_PORTAL = `## skap in this portal
   background job from the chat's folder and leave it running:
 
   \`\`\`bash
-  mkdir -p .skap && skap view <asset or folder> > .skap/view.log 2>&1 & echo $!
+  mkdir -p .skap
+  skap view <asset or folder> > .skap/view.log 2>&1 & echo $!
   sleep 3; head -n 2 .skap/view.log
   \`\`\`
 
-  The first line it prints is its address, \`http://127.0.0.1:3080/\` or the next free port. If you have browser
+  Keep \`skap view\` on a line of its own, as here: then \`$!\` is the viewer itself, which \`kill\` stops. The first
+  line it prints names its address, \`http://127.0.0.1:3080/\` or the next free port. If you have browser
   tools, open that address in the browser so the person sees the viewer in the Browser panel; otherwise tell them the
   address to open there. It reloads on every save, and while it runs your skap commands on files below its folder use
   its warm renderer. It listens on this machine only.

@@ -15,11 +15,13 @@ export const IN_THE_PORTAL = `## draum in this portal
   Start it as a background job from the chat's folder and leave it running:
 
   \`\`\`bash
-  mkdir -p .draum && draum dev <game folder> > .draum/dev.log 2>&1 & echo $!
+  mkdir -p .draum
+  draum dev <game folder> > .draum/dev.log 2>&1 & echo $!
   sleep 3; head -n 2 .draum/dev.log
   \`\`\`
 
-  The first line it prints is its address, \`http://127.0.0.1:3090/\` or the next free port. If you have browser
+  Keep \`draum dev\` on a line of its own, as here: then \`$!\` is the studio itself, which \`kill\` stops. The first
+  line it prints names its address, \`http://127.0.0.1:3090/\` or the next free port. If you have browser
   tools, open that address in the browser so the person sees the studio in the Browser panel; otherwise tell them the
   address to open there. While it runs, your draum commands on that game use its warm renderer, and the person's edits
   in the studio land in the same files you edit: read a file again before you change it. It listens on this machine

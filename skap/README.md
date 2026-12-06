@@ -41,7 +41,8 @@ rest, on the files in its own folder.
 Ask the agent to show you the asset. It starts the viewer from the chat's folder and leaves it running:
 
 ```bash
-mkdir -p .skap && skap view <asset or folder> > .skap/view.log 2>&1 & echo $!
+mkdir -p .skap
+skap view <asset or folder> > .skap/view.log 2>&1 & echo $!
 ```
 
 The job is in the Terminal's Background tab. The viewer listens on `http://127.0.0.1:3080/` (or the next free port),

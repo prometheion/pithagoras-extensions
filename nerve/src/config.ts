@@ -31,6 +31,8 @@ export interface NerveSettings {
   uiUrl?: string;
   /** Whether every call of the center's `execute` tool is put to the person before it runs (opt-in: off unless set). */
   approveExecute?: boolean;
+  /** The Nerve release's tag the center is taken from: a tag ("v0.0.8", "pre3-v0.1.0"), or unset for the newest pre-release. */
+  version?: string;
 }
 
 const FILE = "settings.json";
@@ -60,6 +62,7 @@ export function load(): NerveSettings {
     for (const key of ["publicUrl", "dashboardUrl", "ownerToken", "harnessToken", "mcpUrl", "uiUrl"] as const)
       if (typeof raw[key] === "string" && (raw[key] as string).trim() !== "") base[key] = (raw[key] as string).trim();
     if (typeof raw.approveExecute === "boolean") base.approveExecute = raw.approveExecute;
+    if (typeof raw.version === "string" && raw.version.trim() !== "") base.version = raw.version.trim();
   } catch {
     /* missing, unreadable or not ours: the defaults stand */
   }
@@ -79,6 +82,11 @@ export function save(given: Partial<NerveSettings>): NerveSettings {
     }
   }
   if (typeof given.approveExecute === "boolean") next.approveExecute = given.approveExecute;
+  if (typeof given.version === "string") {
+    const value = given.version.trim();
+    if (value === "") delete next.version;
+    else next.version = value;
+  }
   fs.mkdirSync(settingsRoot(), { recursive: true });
   fs.writeFileSync(file(), JSON.stringify(next, null, 2) + "\n");
   return next;
@@ -105,5 +113,6 @@ export function view(s: NerveSettings): Record<string, unknown> {
     mcpUrl: s.mcpUrl ?? "",
     uiUrl: s.uiUrl ?? "",
     approveExecute: s.approveExecute === true,
+    version: s.version ?? "",
   };
 }

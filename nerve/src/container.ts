@@ -14,6 +14,28 @@ import { centerFetch } from "./net";
 import { portal } from "./host";
 import type { NerveSettings } from "./config";
 
+/** The Nerve releases' home: where the center's program is taken from, and where its tags are read. */
+const REPO = "prometheion/nerve-protocol";
+
+/**
+ * The release's tag the center is taken from: the one the settings pin, or the newest pre-release -- the releases'
+ * own `latest` skips them, and the center's newest work stands there until it is a release. Read from the GitHub
+ * API, which needs no token at this rate; a failure is the setup's to say.
+ */
+export async function resolveTag(pinned?: string): Promise<string> {
+  if (pinned && pinned.trim() !== "") return pinned.trim();
+  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, { headers: { Accept: "application/vnd.github+json" } });
+  if (!res.ok) throw new Error(`the Nerve releases could not be read (${res.status}): ${res.statusText}`);
+  const releases = (await res.json()) as { tag_name: string; prerelease: boolean }[];
+  const pre = releases.find((r) => r.prerelease);
+  if (!pre) throw new Error("the Nerve releases hold no pre-release to take");
+  return pre.tag_name;
+}
+
+/** Where the center's program for one architecture stands, at one tag. */
+export const downloadUrl = (tag: string, arch: string): string =>
+  `https://github.com/${REPO}/releases/download/${tag}/nerve-center-${arch}-linux`;
+
 /** The container, the volume and the network, by their names: this extension's alone. */
 export const CONTAINER = "pithagoras-nerve-center";
 export const VOLUME = "pithagoras-nerve";
@@ -28,23 +50,28 @@ export const MCP_PORT = 7481; // the MCP endpoint for harnesses, plain http on t
 const STATE = "/state";
 const BIN = STATE + "/bin/nerve-center";
 
-/** What the container runs: the release's program, downloaded once into the volume, then the center itself. */
-function bootstrap(arch: string): string {
+/** What the container runs: the release's program, taken into the volume where it is not there at the tag it is
+ * wanted at, then the center itself. The tag stands beside the program in the volume, so a changed tag -- a new
+ * pre-release, a pin in the settings -- takes the program anew at the next start. */
+function bootstrap(tag: string, url: string): string {
   return [
     "set -eu",
     `mkdir -p ${STATE}/bin`,
-    `if [ ! -x ${BIN} ]; then`,
-    `  echo "nerve: taking the center from the Nerve releases" >&2`,
-    `  wget -qO ${BIN}.part "https://github.com/prometheion/nerve-protocol/releases/latest/download/nerve-center-${arch}-linux"`,
+    `WANT="${tag}"`,
+    `HAVE="$(cat ${STATE}/version 2>/dev/null || true)"`,
+    `if [ ! -x ${BIN} ] || [ "$HAVE" != "$WANT" ]; then`,
+    `  echo "nerve: taking the center from the Nerve releases ($WANT)" >&2`,
+    `  wget -qO ${BIN}.part "${url}"`,
     `  mv ${BIN}.part ${BIN}`,
     `  chmod +x ${BIN}`,
+    `  echo "$WANT" > ${STATE}/version`,
     "fi",
     `exec ${BIN}`,
   ].join("\n");
 }
 
-/** What the container is made with, from the settings: Docker's own create body. */
-export function spec(settings: NerveSettings, networkMode: string): Record<string, unknown> {
+/** What the container is made with, from the settings and the tag the center is taken from: Docker's own create body. */
+export function spec(settings: NerveSettings, networkMode: string, tag: string): Record<string, unknown> {
   const env = [
     `NERVE_CENTER_STATE_DIR=${STATE}`,
     `NERVE_CENTER_NAME=${settings.name}`,
@@ -56,7 +83,7 @@ export function spec(settings: NerveSettings, networkMode: string): Record<strin
   return {
     Image: IMAGE,
     Env: env,
-    Cmd: ["/bin/sh", "-c", bootstrap(settings.arch)],
+    Cmd: ["/bin/sh", "-c", bootstrap(tag, downloadUrl(tag, settings.arch))],
     HostConfig: {
       NetworkMode: networkMode,
       RestartPolicy: { Name: "unless-stopped" },
@@ -94,12 +121,13 @@ export async function containerState(d: Docker, name = CONTAINER): Promise<strin
 }
 
 /**
- * The container made and started, from the settings: the volume there, the image taken, the container made anew where
- * what it was made with is no longer what the settings say (the name, the architecture, the public URL), and started
- * where it stands stopped. Says what it did, for the status.
+ * The container made and started, from the settings and the tag the center is taken from: the volume there, the image
+ * taken, the container made anew where what it was made with is no longer what the settings say (the name, the
+ * architecture, the public URL, the tag), and started where it stands stopped. Says what it did, for the status.
  */
 export async function ensure(d: Docker, settings: NerveSettings): Promise<string[]> {
   const done: string[] = [];
+  const tag = await resolveTag(settings.version);
   await d.volumes.create(VOLUME);
   const networkMode = await d.sharedNetwork();
   if (!(await d.images.present(IMAGE))) {
@@ -107,19 +135,19 @@ export async function ensure(d: Docker, settings: NerveSettings): Promise<string
     await d.images.ensure(IMAGE);
   }
   const found = await d.containers.get(CONTAINER);
-  const wanted = JSON.stringify(spec(settings, networkMode));
+  const wanted = JSON.stringify(spec(settings, networkMode, tag));
   if (found) {
     const inspect = (await d.containers.inspect(CONTAINER)) as { Config?: { Env?: string[]; Cmd?: string[] }; HostConfig?: { NetworkMode?: string } } | undefined;
     const env = inspect?.Config?.Env ?? [];
     const cmd = inspect?.Config?.Cmd ?? [];
     const same =
       inspect?.HostConfig?.NetworkMode === networkMode &&
-      JSON.stringify(env) === JSON.stringify((spec(settings, networkMode) as { Env: string[] }).Env) &&
-      JSON.stringify(cmd) === JSON.stringify((spec(settings, networkMode) as { Cmd: string[] }).Cmd);
+      JSON.stringify(env) === JSON.stringify((spec(settings, networkMode, tag) as { Env: string[] }).Env) &&
+      JSON.stringify(cmd) === JSON.stringify((spec(settings, networkMode, tag) as { Cmd: string[] }).Cmd);
     if (!same) {
       done.push(`making the container anew (its settings changed)`);
       await d.containers.remove(CONTAINER);
-      await d.containers.create(CONTAINER, spec(settings, networkMode) as never);
+      await d.containers.create(CONTAINER, spec(settings, networkMode, tag) as never);
       await d.containers.start(CONTAINER);
       return done;
     }
@@ -130,7 +158,7 @@ export async function ensure(d: Docker, settings: NerveSettings): Promise<string
     return done;
   }
   done.push("making the container");
-  await d.containers.create(CONTAINER, spec(settings, networkMode) as never);
+  await d.containers.create(CONTAINER, spec(settings, networkMode, tag) as never);
   await d.containers.start(CONTAINER);
   return done;
 }

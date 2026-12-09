@@ -56,6 +56,13 @@ export interface Pairing {
   expires_ms: number;
 }
 
+/** One of the Nerve releases, as the settings page's dropdown shows it: GET /versions. */
+export interface ReleaseInfo {
+  tag: string;
+  prerelease: boolean;
+  publishedAt?: string;
+}
+
 /** Whether a pairing code has been taken: POST /pair/status. */
 export interface PairStatus {
   open: boolean;
@@ -75,6 +82,7 @@ export const api = {
   remove: (): Promise<{ removed: boolean }> => call("/remove", { method: "POST" }),
   pair: (): Promise<Pairing> => call("/pair", { method: "POST" }),
   pairStatus: (code: string): Promise<PairStatus> => call("/pair/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) }),
+  versions: (): Promise<{ versions: ReleaseInfo[] }> => call("/versions"),
 };
 
 /** What a refused request said, in words a person can act on. */

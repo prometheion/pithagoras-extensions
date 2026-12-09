@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { LuExternalLink, LuPlay, LuRefreshCw, LuSquare, LuTrash } from "react-icons/lu";
 import { portal, t } from "../portal";
-import { api, sayError, type NerveStatus } from "./api";
+import { api, sayError, type NerveStatus, type ReleaseInfo } from "./api";
 
 export default function SettingsPage() {
   portal.locale.use();
@@ -17,6 +17,8 @@ export default function SettingsPage() {
   const [publicUrl, setPublicUrl] = useState("");
   const [dashboardUrl, setDashboardUrl] = useState("");
   const [approveExecute, setApproveExecute] = useState(false);
+  const [version, setVersion] = useState("");
+  const [versions, setVersions] = useState<ReleaseInfo[]>([]);
   const [saved, setSaved] = useState(false);
 
   const loadStatus = useCallback(() => {
@@ -30,6 +32,7 @@ export default function SettingsPage() {
         setPublicUrl((settings.publicUrl as string) ?? "");
         setDashboardUrl((settings.dashboardUrl as string) ?? "");
         setApproveExecute(settings.approveExecute === true);
+        setVersion((settings.version as string) ?? "");
       },
       (e) => setError(sayError(e)),
     );
@@ -37,12 +40,15 @@ export default function SettingsPage() {
 
   useEffect(() => {
     loadStatus();
+    // The dropdown's entries: every release and pre-release, newest first. A failure leaves the dropdown with its
+    // default alone -- the setup takes the newest pre-release then, as it always did.
+    void api.versions().then((r) => setVersions(r.versions), () => undefined);
   }, [loadStatus]);
 
   const save = () => {
     setSaved(false);
     void api
-      .saveSettings({ name, arch, publicUrl, dashboardUrl, approveExecute })
+      .saveSettings({ name, arch, publicUrl, dashboardUrl, approveExecute, version })
       .then(() => {
         setSaved(true);
         loadStatus();
@@ -120,6 +126,18 @@ export default function SettingsPage() {
           <select className={portal.ui.classes.input} value={arch} onChange={(e) => setArch(e.target.value)}>
             <option value="x86_64">x86_64</option>
             <option value="aarch64">aarch64</option>
+          </select>
+        </label>
+        <label className="block">
+          <span className="text-fg-subtle">{t("Version")}</span>
+          <select className={portal.ui.classes.input} value={version} onChange={(e) => setVersion(e.target.value)}>
+            <option value="">{t("Newest pre-release (default)")}</option>
+            {versions.map((v) => (
+              <option key={v.tag} value={v.tag}>
+                {v.tag}
+                {v.prerelease ? t(" (pre-release)") : ""}
+              </option>
+            ))}
           </select>
         </label>
         <label className="block">

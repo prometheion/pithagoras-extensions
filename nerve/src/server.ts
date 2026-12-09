@@ -59,6 +59,32 @@ async function overview(settings: NerveSettings): Promise<CenterOverview | undef
   }
 }
 
+/** One of the Nerve releases, as the settings page's dropdown shows it. */
+interface ReleaseInfo {
+  tag: string;
+  prerelease: boolean;
+  publishedAt?: string;
+}
+
+/** The releases, newest first, kept for ten minutes: the dropdown reads them, and the API is not asked twice in a breath. */
+let versionsCache: { at: number; list: ReleaseInfo[] } | undefined;
+
+/** The Nerve releases, newest first, as the settings page's dropdown shows them: every release and pre-release. */
+async function versions(): Promise<ReleaseInfo[]> {
+  if (versionsCache && Date.now() - versionsCache.at < 600_000) return versionsCache.list;
+  const res = await fetch("https://api.github.com/repos/prometheion/nerve-protocol/releases?per_page=30", {
+    headers: { Accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) throw new Error(`the Nerve releases could not be read (${res.status}): ${res.statusText}`);
+  const list = ((await res.json()) as { tag_name: string; prerelease: boolean; published_at?: string }[]).map((r) => ({
+    tag: r.tag_name,
+    prerelease: r.prerelease,
+    publishedAt: r.published_at,
+  }));
+  versionsCache = { at: Date.now(), list };
+  return list;
+}
+
 /** The MCP entry as the portal's MCP settings hold it: whether it is registered, on, and where it points. */
 function mcpState(): { registered: boolean; on: boolean; url?: string } {
   try {
@@ -274,6 +300,14 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
     try {
       await c.login(settings.ownerToken);
       res.json(await c.pairingStatus(code));
+    } catch (error) {
+      res.status(502).json({ error: (error as Error).message });
+    }
+  });
+
+  r.get("/versions", async (_req, res) => {
+    try {
+      res.json({ versions: await versions() });
     } catch (error) {
       res.status(502).json({ error: (error as Error).message });
     }

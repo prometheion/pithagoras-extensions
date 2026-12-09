@@ -1,0 +1,61 @@
+/** What the settings say of themselves: where the store stands (this extension's own data folder), what a save keeps,
+ * what the setup writes, and what the settings page is shown -- each against throwaway directories, never the person's. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { load, save, saveSetup, view, defaults } from "../src/config.ts";
+
+function withHome(fn: () => void): void {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "nerve-settings-"));
+  process.env.PITHAGORAS_NERVE_DATA_DIR = path.join(home, "data");
+  try {
+    fn();
+  } finally {
+    delete process.env.PITHAGORAS_NERVE_DATA_DIR;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("nothing saved means the defaults stand", () => {
+  withHome(() => {
+    const s = load();
+    assert.equal(s.name, defaults().name);
+    assert.ok(s.arch === "x86_64" || s.arch === "aarch64");
+    assert.equal(s.ownerToken, undefined);
+  });
+});
+
+test("a save keeps what it is given and only that: the name, the addresses, the architecture", () => {
+  withHome(() => {
+    save({ name: "zu hause", arch: "aarch64", publicUrl: "https://nerve.example.org:7443" });
+    const s = load();
+    assert.equal(s.name, "zu hause");
+    assert.equal(s.arch, "aarch64");
+    assert.equal(s.publicUrl, "https://nerve.example.org:7443");
+    // An empty address is a removal, not a save of nothing.
+    save({ publicUrl: "" });
+    assert.equal(load().publicUrl, undefined);
+  });
+});
+
+test("the settings page is shown everything but the tokens: whether they are set, and nothing of them", () => {
+  withHome(() => {
+    saveSetup({ ownerToken: "nrv_owner_secret", harnessToken: "nrv_harness_secret", mcpUrl: "http://127.0.0.1:7481/mcp", uiUrl: "https://127.0.0.1:7480" });
+    const shown = view(load());
+    assert.equal(shown.ownerTokenSet, true);
+    assert.equal(shown.harnessTokenSet, true);
+    assert.ok(!JSON.stringify(shown).includes("nrv_owner_secret"));
+    assert.ok(!JSON.stringify(shown).includes("nrv_harness_secret"));
+    assert.equal(shown.mcpUrl, "http://127.0.0.1:7481/mcp");
+  });
+});
+
+test("a file that is not one this module wrote yields the defaults, silently", () => {
+  withHome(() => {
+    fs.mkdirSync(process.env.PITHAGORAS_NERVE_DATA_DIR!, { recursive: true });
+    fs.writeFileSync(path.join(process.env.PITHAGORAS_NERVE_DATA_DIR!, "settings.json"), "not json at all");
+    assert.equal(load().name, defaults().name);
+  });
+});

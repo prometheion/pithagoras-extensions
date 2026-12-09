@@ -17,7 +17,8 @@
  *   POST /stop          stop the container
  *   POST /remove        remove the container (the state, the volume, stays)
  *   POST /pair          a pairing code for one more machine, with the link its Nerve app opens
- *   POST /pair/status   whether a pairing code has been taken
+ *   GET  /pair/status   whether a pairing code has been taken (the code in the query: a read, so the panel's watching
+ *                       of it is open to all the portal's signed-in, as the panel itself is)
  *   GET  /audit         the center's decisions, newest first
  */
 import type { ServerHalf, ServerPortal } from "@pithagoras/extension-api/server";
@@ -283,14 +284,14 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
     }
   });
 
-  r.post("/pair/status", json, async (req, res) => {
+  r.get("/pair/status", async (req, res) => {
     const settings = load();
     const c = client(settings);
     if (!c || !settings.ownerToken) {
       res.status(409).json({ error: "the center is not set up yet" });
       return;
     }
-    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    const code = typeof req.query.code === "string" ? req.query.code : "";
     if (!code) {
       res.status(400).json({ error: "no pairing code given" });
       return;

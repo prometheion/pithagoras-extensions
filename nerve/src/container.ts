@@ -11,7 +11,6 @@
  */
 import type { Docker } from "../../shared/docker-api";
 import { centerFetch } from "./net";
-import { portal } from "./host";
 import type { NerveSettings } from "./config";
 
 /** The Nerve releases' home: where the center's program is taken from, and where its tags are read. */
@@ -212,11 +211,8 @@ export async function awaitCenter(d: Docker, withinMs = 180_000): Promise<void> 
 export async function ownerToken(d: Docker): Promise<string> {
   const res = await d.containers.exec(CONTAINER, [BIN, "owner-token"], { timeoutMs: 30_000 });
   const found = /nrv_owner_[A-Za-z0-9]+/.exec(res.output ?? "");
-  if (!found) throw new Error(`the center did not answer an owner token: ${(res.output ?? "").trim().slice(0, 200)}`);
+  // What the center said stands in the error and the status shows it to every signed-in person of the portal: a token
+  // in that saying is not said, but covered.
+  if (!found) throw new Error(`the center did not answer an owner token: ${(res.output ?? "").trim().slice(0, 200).replace(/nrv_[A-Za-z0-9]+/g, "nrv_\u2026")}`);
   return found[0];
-}
-
-/** The log line the portal keeps of what this extension did, as its own. */
-export function log(text: string): void {
-  portal().log(`nerve: ${text}`);
 }

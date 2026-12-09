@@ -61,6 +61,24 @@ export default function SettingsPage() {
     void fn().then(loadStatus, (e) => setError(sayError(e)));
   };
 
+  // Removing is the one button here that takes something away: it is asked over the portal's own question, not the
+  // browser's.
+  const removeContainer = () => {
+    void portal.ui
+      .confirm({
+        title: t("Remove the center's container?"),
+        message: t(
+          "The container is removed; the volume with its state, the keys and the program stays, so the next setup makes the center stand again.",
+        ),
+        confirmLabel: t("Remove"),
+        danger: true,
+        deletes: true,
+      })
+      .then((ok) => {
+        if (ok) act(() => api.remove());
+      });
+  };
+
   if (error && !status) return <p className="text-sm text-danger">{error}</p>;
   if (!status) return <p className="text-sm text-fg-subtle">{t("Loading…")}</p>;
 
@@ -103,7 +121,7 @@ export default function SettingsPage() {
                 <LuPlay /> {t("Start")}
               </button>
             )}
-            <button type="button" className={portal.ui.classes.ghost} onClick={() => act(() => api.remove())}>
+            <button type="button" className={portal.ui.classes.ghost} onClick={removeContainer}>
               <LuTrash /> {t("Remove the container")}
             </button>
           </>

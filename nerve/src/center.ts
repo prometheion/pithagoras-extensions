@@ -81,10 +81,6 @@ export class CenterApi {
     return this.call("GET", "/api/audit");
   }
 
-  stats(): Promise<unknown> {
-    return this.call("GET", "/api/stats");
-  }
-
   /** A pairing code for one more machine, with the link its Nerve app opens. */
   newPairing(): Promise<Pairing> {
     return this.call("POST", "/api/pair");

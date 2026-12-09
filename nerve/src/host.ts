@@ -30,15 +30,6 @@ export function docker(): Docker {
   return d;
 }
 
-/** This extension's name, as Docker for extensions marks its containers; the scoped one where no portal is set. */
-export function ownName(): string {
-  try {
-    return portal().extension;
-  } catch {
-    return "@pithagoras/nerve";
-  }
-}
-
 /**
  * For the whole of the routes: a request that changes something -- setup, pairing, a settings save -- is the primary
  * person's alone; a colleague or a guest of the portal may read.

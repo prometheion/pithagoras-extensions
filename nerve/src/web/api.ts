@@ -64,7 +64,7 @@ export interface ReleaseInfo {
   publishedAt?: string;
 }
 
-/** Whether a pairing code has been taken: POST /pair/status. */
+/** Whether a pairing code has been taken: GET /pair/status?code=… — a read, so the panel may watch it as all may see it. */
 export interface PairStatus {
   open: boolean;
   node?: { id: string; name: string; platform: string } | null;
@@ -82,7 +82,7 @@ export const api = {
   stop: (): Promise<{ stopped: boolean }> => call("/stop", { method: "POST" }),
   remove: (): Promise<{ removed: boolean }> => call("/remove", { method: "POST" }),
   pair: (): Promise<Pairing> => call("/pair", { method: "POST" }),
-  pairStatus: (code: string): Promise<PairStatus> => call("/pair/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) }),
+  pairStatus: (code: string): Promise<PairStatus> => call(`/pair/status?code=${encodeURIComponent(code)}`),
   versions: (): Promise<{ versions: ReleaseInfo[] }> => call("/versions"),
 };
 

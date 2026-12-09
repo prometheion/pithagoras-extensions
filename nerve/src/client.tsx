@@ -144,6 +144,22 @@ function NervePanel({ panel }: PanelProps) {
         </ul>
       )}
 
+      {/* The sessions: what the paired nodes serve, with the nodes they serve. */}
+      {(status.sessions ?? []).length > 0 ? (
+        <div>
+          <p className="text-fg-subtle mb-1">{t("Sessions")}</p>
+          <ul className="space-y-1">
+            {(status.sessions ?? []).map((s) => (
+              <li key={s.id} className="text-fg-subtle">
+                {s.nodes?.length
+                  ? s.nodes.map((id) => nodes.find((n) => n.id === id)?.name ?? id).join(", ")
+                  : t("No node")}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       {/* The pairing: a code for one more machine, with the link its Nerve app opens. */}
       {pairing ? (
         <div className="rounded border p-2 space-y-1">

@@ -201,6 +201,9 @@ function unregisterMcp(): void {
 export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
   setPortal(portalArg);
   const r = portalArg.router;
+  // The portal gives the body parser to the half; the routes that read a body take it from there, as Office's and
+  // Nextcloud's do.
+  const json = portalArg.http.json();
   // Every route behind the two gates: a request that changes something is the primary person's alone, and a request
   // that is not from this extension's own routes is refused (the portal's proxy marks them).
   r.use(writesFromHere);
@@ -218,7 +221,7 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
     res.json(view(load()));
   });
 
-  r.post("/settings", async (req, res) => {
+  r.post("/settings", json, async (req, res) => {
     const given = (req.body ?? {}) as Partial<NerveSettings>;
     const next = save(given);
     // The center reads its name and its public URL at its start: what changed with it stands for the next start.
@@ -285,7 +288,7 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
     }
   });
 
-  r.post("/pair/status", async (req, res) => {
+  r.post("/pair/status", json, async (req, res) => {
     const settings = load();
     const c = client(settings);
     if (!c || !settings.ownerToken) {
@@ -344,3 +347,5 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
       .catch(() => undefined);
   };
 };
+
+export default nerve;

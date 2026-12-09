@@ -35,7 +35,9 @@ allow it.
 
 The center is taken from the Nerve releases: the **newest pre-release** by default (the releases' own `latest` skips
 them, and the center's newest work stands there until it is a release). **Settings ▸ Nerve ▸ Version** pins any
-release or pre-release from a dropdown of them all; a changed version takes the program anew at the next start.
+release or pre-release from a dropdown of them all; a changed version takes the program anew at the next start. Where
+the releases cannot be read, the center is taken at the tag it was last taken at, so a portal without reach to the
+releases still starts its center.
 
 The container shares the portal's network namespace: the MCP endpoint stands on the portal's own loopback
 (`http://127.0.0.1:7481/mcp`, plain http as the center serves it there), the web UI and the node link listen beyond
@@ -63,8 +65,8 @@ full node management — stays in the center's web UI or its desktop app.
 
 **Settings ▸ Nerve**: the center's name, its architecture, the public URL nodes reach it at, the dashboard URL, the
 asking-before-executing switch, and the setup's buttons (start, stop, remove the container — the volume, the state and
-the keys stay). The tokens are the
-setup's alone: whether they are set, and nothing of them, is all the page says.
+the keys stay). A **stop stands**: the portal's starts leave a stopped center stopped until it is started again. The
+tokens are the setup's alone: whether they are set, and nothing of them, is all the page says.
 
 ## Development
 
@@ -76,8 +78,8 @@ npm test             # the settings, the container's spec and the center's API, 
 ```
 
 The server half's routes are under `/api/x/@pithagoras/nerve`: `/status`, `/settings`, `/setup`, `/start`,
-`/stop`, `/remove`, `/pair`, `/pair/status`, `/audit`. A request that changes something is the portal's
-primary person's alone.
+`/stop`, `/remove`, `/pair`, `/pair/status` (POST, the code in the body), `/versions`, `/audit`. A request that
+changes something is the portal's primary person's alone.
 
 ## License
 

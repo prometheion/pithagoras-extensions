@@ -84,7 +84,13 @@ export default function SettingsPage() {
 
   const state = status.container;
   const stateWord =
-    state === "running" ? t("running") : state === "absent" ? t("not set up") : state === "stopped" ? t("stopped") : state;
+    state === "running"
+      ? t("running")
+      : state === "absent"
+        ? t("not set up")
+        : state === "stopped" || state === "exited"
+          ? t("stopped")
+          : state;
 
   return (
     <div className="space-y-4 text-sm">
@@ -151,6 +157,8 @@ export default function SettingsPage() {
           <span className="text-fg-subtle">{t("Version")}</span>
           <select className={portal.ui.classes.input} value={version} onChange={(e) => setVersion(e.target.value)}>
             <option value="">{t("Newest pre-release (default)")}</option>
+            {/* The pin stands as an entry of its own where the releases could not be read to list it: what is set is shown as set. */}
+            {version && !versions.some((v) => v.tag === version) ? <option value={version}>{version}</option> : null}
             {versions.map((v) => (
               <option key={v.tag} value={v.tag}>
                 {v.tag}

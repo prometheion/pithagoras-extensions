@@ -17,15 +17,16 @@
  *   POST /stop          stop the container
  *   POST /remove        remove the container (the state, the volume, stays)
  *   POST /pair          a pairing code for one more machine, with the link its Nerve app opens
- *   GET  /pair/status   whether a pairing code has been taken (the code in the query: a read, so the panel's watching
- *                       of it is open to all the portal's signed-in, as the panel itself is)
+ *   POST /pair/status   whether a pairing code has been taken (the code in the body, as a change is: the primary
+ *                       person's alone, and the code never stands in a log as it would in a query string)
+ *   GET  /versions      the Nerve releases, as the settings page's dropdown shows them
  *   GET  /audit         the center's decisions, newest first
  */
 import type { ServerHalf, ServerPortal } from "@pithagoras/extension-api/server";
 import { writesFromHere } from "../../shared/proxy";
 import { load, save, saveSetup, view, type NerveSettings } from "./config";
 import { CenterApi, type CenterNode, type CenterOverview, type CenterSession } from "./center";
-import { CONTAINER, VOLUME, awaitCenter, containerState, dashboardUrl, ensure, mcpAddress, ownerToken, remove, uiAddress } from "./container";
+import { CONTAINER, VOLUME, TAG, awaitCenter, containerState, dashboardUrl, ensure, mcpAddress, ownerToken, remove, uiAddress } from "./container";
 import { docker, personGate, portal, setPortal } from "./host";
 
 /** The MCP entry's name, as the portal's MCP settings know it. */
@@ -71,6 +72,7 @@ async function versions(): Promise<ReleaseInfo[]> {
   if (versionsCache && Date.now() - versionsCache.at < 600_000) return versionsCache.list;
   const res = await fetch("https://api.github.com/repos/prometheion/nerve-protocol/releases?per_page=30", {
     headers: { Accept: "application/vnd.github+json" },
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`the Nerve releases could not be read (${res.status}): ${res.statusText}`);
   const list = ((await res.json()) as { tag_name: string; prerelease: boolean; published_at?: string }[]).map((r) => ({
@@ -139,7 +141,9 @@ async function status(): Promise<Record<string, unknown>> {
  * it did, for the status; the last error stands where one stood.
  */
 async function ensureApplied(): Promise<void> {
-  const settings = load();
+  // The setup is made to have the center stand: a stop the person left does not stand against it.
+  const stood = load();
+  const settings = stood.stopped === true ? save({ stopped: false }) : stood;
   const d = docker();
   task = "making the center stand";
   lastError = undefined;
@@ -219,6 +223,11 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
 
   r.post("/settings", json, async (req, res) => {
     const given = (req.body ?? {}) as Partial<NerveSettings>;
+    // A version pin is checked as it is saved, not only where the center is taken: a pin that is no tag is said so now.
+    if (typeof given.version === "string" && given.version.trim() !== "" && !TAG.test(given.version.trim())) {
+      res.status(400).json({ error: `the pinned version "${given.version.trim()}" is not a release tag this extension can take` });
+      return;
+    }
     const next = save(given);
     // The center reads its name and its public URL at its start: what changed with it stands for the next start.
     // The asking-before-executing switch stands at once: the MCP entry is written again as the settings say it.
@@ -243,6 +252,8 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
 
   r.post("/start", async (_req, res) => {
     try {
+      // Starting is the person's word that the center stands: the stop they left does not stand against it.
+      save({ stopped: false });
       const done = await ensure(docker(), load());
       res.json({ done });
     } catch (error) {
@@ -253,6 +264,8 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
   r.post("/stop", async (_req, res) => {
     try {
       await docker().containers.stop(CONTAINER);
+      // The stop is kept as the settings: the portal's starts leave a stopped center stopped until it is started again.
+      save({ stopped: true });
       res.json({ stopped: true });
     } catch (error) {
       res.status(500).json({ error: (error as Error).message });
@@ -262,6 +275,8 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
   r.post("/remove", async (_req, res) => {
     try {
       await remove(docker());
+      // What is removed is removed wholly: the next setup makes the center stand, a stop left does not stand against it.
+      save({ stopped: false });
       unregisterMcp();
       res.json({ removed: true });
     } catch (error) {
@@ -284,14 +299,17 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
     }
   });
 
-  r.get("/pair/status", async (req, res) => {
+  // The code stands in the body, not in the query: a change is the primary person's alone (who alone can hold a code,
+  // as POST /pair is theirs), and the code never stands in a log as a query string would put it.
+  r.post("/pair/status", json, async (req, res) => {
     const settings = load();
     const c = client(settings);
     if (!c || !settings.ownerToken) {
       res.status(409).json({ error: "the center is not set up yet" });
       return;
     }
-    const code = typeof req.query.code === "string" ? req.query.code : "";
+    const given = (req.body ?? {}) as { code?: unknown };
+    const code = typeof given.code === "string" ? given.code : "";
     if (!code) {
       res.status(400).json({ error: "no pairing code given" });
       return;
@@ -328,18 +346,21 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
   });
 
   // Where the center stands already, the setup is made anew: the container where it is gone, the tokens where they
-  // are lost, the MCP entry where it is not registered.
+  // are lost, the MCP entry where it is not registered. Where the person stopped it, it stays stopped.
   const settings = load();
-  if (settings.ownerToken !== undefined || (await containerState(docker()).catch(() => "absent")) !== "absent") {
+  if (settings.stopped === true) {
+    portal().log("nerve: the center stands stopped, as the person left it");
+  } else if (settings.ownerToken !== undefined || (await containerState(docker()).catch(() => "absent")) !== "absent") {
     void ensureApplied();
   }
 
   return () => {
-    // The portal stopped: the container it made gone, the MCP entry no longer offered. The volume (the state, the
-    // binary, the keys) and the settings stay, so the next start makes the center stand again.
+    // The portal stopped: the center's container stopped -- not removed, so the volume (the state, the binary, the
+    // keys) and the settings stay where they are and the start is quick -- and the MCP entry no longer offered. The
+    // next start makes the center stand again, unless the person stopped it.
     unregisterMcp();
     docker()
-      .containers.remove(CONTAINER)
+      .containers.stop(CONTAINER)
       .catch(() => undefined);
   };
 };

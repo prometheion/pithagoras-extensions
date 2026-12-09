@@ -11,34 +11,45 @@
  */
 import type { Docker } from "../../shared/docker-api";
 import { centerFetch } from "./net";
-import type { NerveSettings } from "./config";
+import { saveSetup, type NerveSettings } from "./config";
 
 /** The Nerve releases' home: where the center's program is taken from, and where its tags are read. */
 const REPO = "prometheion/nerve-protocol";
 
 /** A tag as the container's shell may take it: letters, digits, dot, dash, underscore -- and nothing that could close
  * the quote it stands in, or start a command of its own. */
-const TAG = /^[A-Za-z0-9._-]+$/;
+export const TAG = /^[A-Za-z0-9._-]+$/;
 
 /**
  * The release's tag the center is taken from: the one the settings pin, or the newest pre-release -- the releases'
  * own `latest` skips them, and the center's newest work stands there until it is a release. Read from the GitHub
- * API, which needs no token at this rate; a failure is the setup's to say. The tag stands in the container's shell
- * script and in the download address, so it is checked to be a tag and nothing else.
+ * API, which needs no token at this rate. Where the releases cannot be read (no reach, no answer in time, no
+ * pre-release left), the `fallback` -- the tag the center was last taken at -- stands instead, so a portal that
+ * cannot reach the releases still starts its center; where no tag stands in its place either, the failure is the
+ * setup's to say. The tag stands in the container's shell script and in the download address, so it is checked to
+ * be a tag and nothing else.
  */
-export async function resolveTag(pinned?: string): Promise<string> {
+export async function resolveTag(pinned?: string, fallback?: string): Promise<string> {
   if (pinned && pinned.trim() !== "") {
     const tag = pinned.trim();
     if (!TAG.test(tag)) throw new Error(`the pinned version "${tag}" is not a release tag this extension can take`);
     return tag;
   }
-  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, { headers: { Accept: "application/vnd.github+json" } });
-  if (!res.ok) throw new Error(`the Nerve releases could not be read (${res.status}): ${res.statusText}`);
-  const releases = (await res.json()) as { tag_name: string; prerelease: boolean }[];
-  const pre = releases.find((r) => r.prerelease);
-  if (!pre) throw new Error("the Nerve releases hold no pre-release to take");
-  if (!TAG.test(pre.tag_name)) throw new Error(`the newest pre-release is tagged "${pre.tag_name}", which is not a tag this extension can take`);
-  return pre.tag_name;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new Error(`the Nerve releases could not be read (${res.status}): ${res.statusText}`);
+    const releases = (await res.json()) as { tag_name: string; prerelease: boolean }[];
+    const pre = releases.find((r) => r.prerelease);
+    if (!pre) throw new Error("the Nerve releases hold no pre-release to take");
+    if (!TAG.test(pre.tag_name)) throw new Error(`the newest pre-release is tagged "${pre.tag_name}", which is not a tag this extension can take`);
+    return pre.tag_name;
+  } catch (error) {
+    if (fallback && TAG.test(fallback)) return fallback;
+    throw error;
+  }
 }
 
 /** Where the center's program for one architecture stands, at one tag. */
@@ -136,7 +147,9 @@ export async function containerState(d: Docker, name = CONTAINER): Promise<strin
  */
 export async function ensure(d: Docker, settings: NerveSettings): Promise<string[]> {
   const done: string[] = [];
-  const tag = await resolveTag(settings.version);
+  // The tag the center was last taken at stands where the releases cannot be read; a tag read anew is kept for the next time.
+  const tag = await resolveTag(settings.version, settings.resolvedTag);
+  if (tag !== settings.resolvedTag) saveSetup({ resolvedTag: tag });
   await d.volumes.create(VOLUME);
   const networkMode = await d.sharedNetwork();
   if (!(await d.images.present(IMAGE))) {

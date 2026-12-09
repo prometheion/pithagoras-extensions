@@ -82,3 +82,18 @@ test("a file that is not one this module wrote yields the defaults, silently", (
     assert.equal(load().name, defaults().name);
   });
 });
+
+test("the stop stands as the stop button leaves it, and the last tag as the setup leaves it", () => {
+  withHome(() => {
+    assert.equal(load().stopped, undefined);
+    save({ stopped: true });
+    assert.equal(load().stopped, true);
+    save({ stopped: false });
+    assert.equal(load().stopped, false);
+    saveSetup({ resolvedTag: "pre3-v0.1.0" });
+    assert.equal(load().resolvedTag, "pre3-v0.1.0");
+    // A page's save takes no resolved tag: that is the setup's alone, as the tokens are.
+    save({ resolvedTag: "somewhere-else" });
+    assert.equal(load().resolvedTag, "pre3-v0.1.0");
+  });
+});

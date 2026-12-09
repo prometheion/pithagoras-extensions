@@ -55,6 +55,25 @@ test("the tag: the one the settings pin, or the newest pre-release of the releas
   }
 });
 
+test("where the releases cannot be read, the tag the center was last taken at stands instead", async () => {
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => {
+      throw new Error("network down");
+    }) as typeof fetch;
+    // The last tag stands: a portal that cannot reach the releases still takes its center at the tag it knows.
+    assert.equal(await resolveTag(undefined, "pre3-v0.1.0"), "pre3-v0.1.0");
+    // A fallback that is no tag is no fallback: the failure stands as it is.
+    await assert.rejects(() => resolveTag(undefined, 'x" ; rm -rf / ; "'), /network down/);
+    // Without one, the failure is the setup's to say.
+    await assert.rejects(() => resolveTag(), /network down/);
+    // A pin never asks the releases, so it stands even where they are gone.
+    assert.equal(await resolveTag("v0.0.8", "pre3-v0.1.0"), "v0.0.8");
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("the download address: the release's program for one architecture, at one tag", () => {
   assert.equal(
     downloadUrl("pre3-v0.1.0", "x86_64"),

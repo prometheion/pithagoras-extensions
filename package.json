@@ -7,9 +7,9 @@
     "blender",
     "godot",
     "inline-ui",
+    "nerve",
     "nextcloud",
-    "office",
-    "nerve"
+    "office"
   ],
   "scripts": {
     "build": "npm run build --workspaces",

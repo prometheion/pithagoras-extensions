@@ -105,3 +105,12 @@ test("only the portal's own pages change anything; anyone may read", async () =>
   const settings = (await (await get("/settings")).json()) as any;
   assert.equal(settings.name, "my-center");
 });
+
+test("a version pin is a tag or it is refused, and a tag stands as saved", async () => {
+  // A pin that is no tag is said so as it is saved, not only where the center is taken.
+  assert.equal((await post("/settings", { version: 'x" ; rm -rf / ; "' }, { origin })).status, 400);
+  const saved = await post("/settings", { version: "pre3-v0.1.0" }, { origin });
+  assert.equal(saved.status, 200);
+  const settings = (await (await get("/settings")).json()) as any;
+  assert.equal(settings.version, "pre3-v0.1.0");
+});

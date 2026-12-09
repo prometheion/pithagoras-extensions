@@ -33,6 +33,10 @@ export interface NerveSettings {
   approveExecute?: boolean;
   /** The Nerve release's tag the center is taken from: a tag ("v0.0.8", "pre3-v0.1.0"), or unset for the newest pre-release. */
   version?: string;
+  /** Whether the person stopped the center: it stays stopped across the portal's starts until it is started again. */
+  stopped?: boolean;
+  /** The tag the center was last taken at (a pre-release read from the releases, or a pin): where the releases cannot be read, the center is taken at this one instead. The setup's alone. */
+  resolvedTag?: string;
 }
 
 const FILE = "settings.json";
@@ -59,9 +63,10 @@ export function load(): NerveSettings {
     const raw = JSON.parse(fs.readFileSync(file(), "utf8")) as Record<string, unknown>;
     if (typeof raw.name === "string" && raw.name.trim() !== "") base.name = raw.name.trim();
     if (raw.arch === "x86_64" || raw.arch === "aarch64") base.arch = raw.arch;
-    for (const key of ["publicUrl", "dashboardUrl", "ownerToken", "harnessToken", "mcpUrl", "uiUrl"] as const)
+    for (const key of ["publicUrl", "dashboardUrl", "ownerToken", "harnessToken", "mcpUrl", "uiUrl", "resolvedTag"] as const)
       if (typeof raw[key] === "string" && (raw[key] as string).trim() !== "") base[key] = (raw[key] as string).trim();
     if (typeof raw.approveExecute === "boolean") base.approveExecute = raw.approveExecute;
+    if (typeof raw.stopped === "boolean") base.stopped = raw.stopped;
     if (typeof raw.version === "string" && raw.version.trim() !== "") base.version = raw.version.trim();
   } catch {
     /* missing, unreadable or not ours: the defaults stand */
@@ -82,6 +87,8 @@ export function save(given: Partial<NerveSettings>): NerveSettings {
     }
   }
   if (typeof given.approveExecute === "boolean") next.approveExecute = given.approveExecute;
+  if (typeof given.stopped === "boolean") next.stopped = given.stopped;
+  // A resolved tag is not taken from a save: it is the setup's alone, as the tokens are.
   if (typeof given.version === "string") {
     const value = given.version.trim();
     if (value === "") delete next.version;
@@ -93,7 +100,7 @@ export function save(given: Partial<NerveSettings>): NerveSettings {
 }
 
 /** What the setup writes once the center stands: its tokens and the addresses the portal reaches it at. */
-export function saveSetup(found: Partial<Pick<NerveSettings, "ownerToken" | "harnessToken" | "mcpUrl" | "uiUrl">>): NerveSettings {
+export function saveSetup(found: Partial<Pick<NerveSettings, "ownerToken" | "harnessToken" | "mcpUrl" | "uiUrl" | "resolvedTag">>): NerveSettings {
   const next = load();
   Object.assign(next, found);
   fs.mkdirSync(settingsRoot(), { recursive: true });

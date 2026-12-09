@@ -29,6 +29,8 @@ export interface NerveSettings {
   mcpUrl?: string;
   /** Where the portal reaches the center's web UI API. */
   uiUrl?: string;
+  /** Whether every call of the center's `execute` tool is put to the person before it runs (opt-in: off unless set). */
+  approveExecute?: boolean;
 }
 
 const FILE = "settings.json";
@@ -57,6 +59,7 @@ export function load(): NerveSettings {
     if (raw.arch === "x86_64" || raw.arch === "aarch64") base.arch = raw.arch;
     for (const key of ["publicUrl", "dashboardUrl", "ownerToken", "harnessToken", "mcpUrl", "uiUrl"] as const)
       if (typeof raw[key] === "string" && (raw[key] as string).trim() !== "") base[key] = (raw[key] as string).trim();
+    if (typeof raw.approveExecute === "boolean") base.approveExecute = raw.approveExecute;
   } catch {
     /* missing, unreadable or not ours: the defaults stand */
   }
@@ -75,6 +78,7 @@ export function save(given: Partial<NerveSettings>): NerveSettings {
       else next[key] = value;
     }
   }
+  if (typeof given.approveExecute === "boolean") next.approveExecute = given.approveExecute;
   fs.mkdirSync(settingsRoot(), { recursive: true });
   fs.writeFileSync(file(), JSON.stringify(next, null, 2) + "\n");
   return next;
@@ -100,5 +104,6 @@ export function view(s: NerveSettings): Record<string, unknown> {
     harnessTokenSet: s.harnessToken !== undefined,
     mcpUrl: s.mcpUrl ?? "",
     uiUrl: s.uiUrl ?? "",
+    approveExecute: s.approveExecute === true,
   };
 }

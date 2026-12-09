@@ -32,6 +32,9 @@ export const de = {
   "Architecture": "Architektur",
   "Public URL (where nodes reach the center)": "Öffentliche URL (wo Nodes das Zentrum erreichen)",
   "Dashboard URL (where the browser opens the center)": "Dashboard-URL (wo der Browser das Zentrum öffnet)",
+  "Ask before running something on a node": "Vor der Ausführung auf einem Node fragen",
+  "Every call of the center's execute tool is put to you before it runs. Off, it runs as the center's own checkers allow it.":
+    "Jeder Aufruf des execute-Tools des Zentrums wird dir vor der Ausführung gezeigt. Aus, läuft es, wie die eigenen Checker des Zentrums es erlauben.",
   "Save": "Speichern",
   "Saved": "Gespeichert",
   "The center reads its name and its public URL at its start: what changed with them stands for the next start.":

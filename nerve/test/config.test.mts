@@ -52,6 +52,18 @@ test("the settings page is shown everything but the tokens: whether they are set
   });
 });
 
+test("the asking-before-executing switch is opt-in: off unless set, and kept as set", () => {
+  withHome(() => {
+    assert.equal(load().approveExecute, undefined);
+    assert.equal(view(load()).approveExecute, false);
+    save({ approveExecute: true });
+    assert.equal(load().approveExecute, true);
+    assert.equal(view(load()).approveExecute, true);
+    save({ approveExecute: false });
+    assert.equal(load().approveExecute, false);
+  });
+});
+
 test("a file that is not one this module wrote yields the defaults, silently", () => {
   withHome(() => {
     fs.mkdirSync(process.env.PITHAGORAS_NERVE_DATA_DIR!, { recursive: true });

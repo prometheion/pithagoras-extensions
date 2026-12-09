@@ -25,8 +25,11 @@ way to the center's **dashboard**.
    `pithagoras-nerve` at its first start),
 2. the center waited for, its **owner token** taken from the center itself,
 3. a **harness token** made for the MCP endpoint,
-4. the MCP entry `nerve` written into pi's config — the center's `list` and `execute` tools, with every call of
-   `execute` put to you before it runs (Settings ▸ Tools shows the list, and takes it out).
+4. the MCP entry `nerve` written into pi's config — the center's `list` and `execute` tools.
+
+Opt-in: **Settings ▸ Nerve ▸ Ask before running something on a node** puts every call of the center's `execute` tool
+to you before it runs (Settings ▸ Tools shows the list). Off — the default — it runs as the center's own checkers
+allow it.
 
 The container shares the portal's network namespace: the MCP endpoint stands on the portal's own loopback
 (`http://127.0.0.1:7481/mcp`, plain http as the center serves it there), the web UI and the node link listen beyond
@@ -52,8 +55,9 @@ full node management — stays in the center's web UI or its desktop app.
 
 ## Settings
 
-**Settings ▸ Nerve**: the center's name, its architecture, the public URL nodes reach it at, the dashboard URL, and
-the setup's buttons (start, stop, remove the container — the volume, the state and the keys stay). The tokens are the
+**Settings ▸ Nerve**: the center's name, its architecture, the public URL nodes reach it at, the dashboard URL, the
+asking-before-executing switch, and the setup's buttons (start, stop, remove the container — the volume, the state and
+the keys stay). The tokens are the
 setup's alone: whether they are set, and nothing of them, is all the page says.
 
 ## Development

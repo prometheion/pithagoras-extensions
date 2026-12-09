@@ -137,18 +137,7 @@ async function ensureApplied(): Promise<void> {
     }
     saveSetup(found);
     task = "registering the MCP endpoint";
-    const next = load();
-    await portal().mcp.set(
-      MCP_NAME,
-      {
-        url: mcpAddress(),
-        headers: { Authorization: `Bearer ${next.harnessToken}` },
-        description: "Nerve Protocol: the nodes paired with this center, and what runs on them.",
-      },
-      // What runs on a node is the person's to watch: every call of the center's `execute` tool is put to them
-      // before it runs (Settings -> Tools shows the list, and takes it out).
-      { approve: ["execute"] },
-    );
+    await writeMcpEntry(load());
     task = undefined;
     portal().log("nerve: the center stands; its MCP endpoint is registered");
   } catch (error) {
@@ -156,6 +145,24 @@ async function ensureApplied(): Promise<void> {
     lastError = (error as Error).message;
     portal().log(`nerve: the setup did not finish: ${lastError}`);
   }
+}
+
+/**
+ * The MCP entry written as the settings say it: the center's endpoint with the harness token, and -- where the person
+ * asked for it (opt-in, off unless set) -- the patterns that put every call of the center's `execute` tool to them
+ * before it runs. A `set` without the patterns drops what an earlier write left, so the switch goes both ways.
+ */
+async function writeMcpEntry(settings: NerveSettings): Promise<void> {
+  if (!settings.harnessToken) return;
+  await portal().mcp.set(
+    MCP_NAME,
+    {
+      url: mcpAddress(),
+      headers: { Authorization: `Bearer ${settings.harnessToken}` },
+      description: "Nerve Protocol: the nodes paired with this center, and what runs on them.",
+    },
+    settings.approveExecute === true ? { approve: ["execute"] } : undefined,
+  );
 }
 
 /** The MCP entry gone: the center's endpoint is no longer offered to the agent. */
@@ -185,10 +192,18 @@ export const nerve: ServerHalf = async (portalArg: ServerPortal) => {
     res.json(view(load()));
   });
 
-  r.post("/settings", (req, res) => {
+  r.post("/settings", async (req, res) => {
     const given = (req.body ?? {}) as Partial<NerveSettings>;
     const next = save(given);
     // The center reads its name and its public URL at its start: what changed with it stands for the next start.
+    // The asking-before-executing switch stands at once: the MCP entry is written again as the settings say it.
+    if (mcpState().registered) {
+      try {
+        await writeMcpEntry(next);
+      } catch (error) {
+        portal().log(`nerve: the MCP entry could not be written again: ${(error as Error).message}`);
+      }
+    }
     res.json(view(next));
   });
 

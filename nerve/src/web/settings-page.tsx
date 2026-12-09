@@ -16,6 +16,7 @@ export default function SettingsPage() {
   const [arch, setArch] = useState("x86_64");
   const [publicUrl, setPublicUrl] = useState("");
   const [dashboardUrl, setDashboardUrl] = useState("");
+  const [approveExecute, setApproveExecute] = useState(false);
   const [saved, setSaved] = useState(false);
 
   const loadStatus = useCallback(() => {
@@ -23,11 +24,12 @@ export default function SettingsPage() {
       (s) => {
         setStatus(s);
         setError(null);
-        const settings = s.settings as Record<string, string>;
-        setName(settings.name ?? "");
-        setArch(settings.arch ?? "x86_64");
-        setPublicUrl(settings.publicUrl ?? "");
-        setDashboardUrl(settings.dashboardUrl ?? "");
+        const settings = s.settings as Record<string, unknown>;
+        setName((settings.name as string) ?? "");
+        setArch((settings.arch as string) ?? "x86_64");
+        setPublicUrl((settings.publicUrl as string) ?? "");
+        setDashboardUrl((settings.dashboardUrl as string) ?? "");
+        setApproveExecute(settings.approveExecute === true);
       },
       (e) => setError(sayError(e)),
     );
@@ -40,7 +42,7 @@ export default function SettingsPage() {
   const save = () => {
     setSaved(false);
     void api
-      .saveSettings({ name, arch, publicUrl, dashboardUrl })
+      .saveSettings({ name, arch, publicUrl, dashboardUrl, approveExecute })
       .then(() => {
         setSaved(true);
         loadStatus();
@@ -128,6 +130,13 @@ export default function SettingsPage() {
           <span className="text-fg-subtle">{t("Dashboard URL (where the browser opens the center)")}</span>
           <input className={portal.ui.classes.input} value={dashboardUrl} onChange={(e) => setDashboardUrl(e.target.value)} placeholder="https://127.0.0.1:7480" />
         </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={approveExecute} onChange={(e) => setApproveExecute(e.target.checked)} />
+          <span>{t("Ask before running something on a node")}</span>
+        </label>
+        <p className="text-fg-subtle">
+          {t("Every call of the center's execute tool is put to you before it runs. Off, it runs as the center's own checkers allow it.")}
+        </p>
         <div className="flex items-center gap-2">
           <button type="button" className={portal.ui.classes.primary} onClick={save}>
             {t("Save")}

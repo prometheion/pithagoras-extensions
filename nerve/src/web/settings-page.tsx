@@ -83,6 +83,7 @@ export default function SettingsPage() {
         </p>
         {status.task ? <p className="text-fg-subtle">{status.task}…</p> : null}
         {status.error ? <p className="text-danger">{status.error}</p> : null}
+        {status.centerError ? <p className="text-danger">{status.centerError}</p> : null}
       </div>
 
       {/* The one button that makes it stand, and what stands of it after. */}

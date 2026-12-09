@@ -17,18 +17,28 @@ import type { NerveSettings } from "./config";
 /** The Nerve releases' home: where the center's program is taken from, and where its tags are read. */
 const REPO = "prometheion/nerve-protocol";
 
+/** A tag as the container's shell may take it: letters, digits, dot, dash, underscore -- and nothing that could close
+ * the quote it stands in, or start a command of its own. */
+const TAG = /^[A-Za-z0-9._-]+$/;
+
 /**
  * The release's tag the center is taken from: the one the settings pin, or the newest pre-release -- the releases'
  * own `latest` skips them, and the center's newest work stands there until it is a release. Read from the GitHub
- * API, which needs no token at this rate; a failure is the setup's to say.
+ * API, which needs no token at this rate; a failure is the setup's to say. The tag stands in the container's shell
+ * script and in the download address, so it is checked to be a tag and nothing else.
  */
 export async function resolveTag(pinned?: string): Promise<string> {
-  if (pinned && pinned.trim() !== "") return pinned.trim();
+  if (pinned && pinned.trim() !== "") {
+    const tag = pinned.trim();
+    if (!TAG.test(tag)) throw new Error(`the pinned version "${tag}" is not a release tag this extension can take`);
+    return tag;
+  }
   const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, { headers: { Accept: "application/vnd.github+json" } });
   if (!res.ok) throw new Error(`the Nerve releases could not be read (${res.status}): ${res.statusText}`);
   const releases = (await res.json()) as { tag_name: string; prerelease: boolean }[];
   const pre = releases.find((r) => r.prerelease);
   if (!pre) throw new Error("the Nerve releases hold no pre-release to take");
+  if (!TAG.test(pre.tag_name)) throw new Error(`the newest pre-release is tagged "${pre.tag_name}", which is not a tag this extension can take`);
   return pre.tag_name;
 }
 

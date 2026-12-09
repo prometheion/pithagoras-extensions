@@ -39,9 +39,20 @@ test("the tag: the one the settings pin, or the newest pre-release of the releas
   // A pinned tag stands as it is, without a word to the releases.
   assert.equal(await resolveTag("v0.0.8"), "v0.0.8");
   assert.equal(await resolveTag("  pre3-v0.1.0  "), "pre3-v0.1.0");
-  // Unpinned: the newest pre-release, read from the releases themselves.
-  const tag = await resolveTag();
-  assert.match(tag, /^pre/);
+  // A pin that is no tag is refused: the container's shell script takes it as it stands.
+  await assert.rejects(() => resolveTag('x" ; rm -rf / ; "'), /not a release tag/);
+  // Unpinned: the newest pre-release, read from the releases themselves -- against a stand-in, never the live API.
+  const real = globalThis.fetch;
+  const releases = (list: unknown[]) => (async () => new Response(JSON.stringify(list))) as typeof fetch;
+  try {
+    globalThis.fetch = releases([{ tag_name: "v0.0.7", prerelease: false }, { tag_name: "pre8-v0.2.0", prerelease: true }]);
+    assert.equal(await resolveTag(), "pre8-v0.2.0");
+    // Where no pre-release stands, the setup is told so, rather than taking a release by mistake.
+    globalThis.fetch = releases([{ tag_name: "v0.0.7", prerelease: false }]);
+    await assert.rejects(() => resolveTag(), /no pre-release/);
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 test("the download address: the release's program for one architecture, at one tag", () => {

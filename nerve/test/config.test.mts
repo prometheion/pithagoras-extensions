@@ -75,16 +75,6 @@ test("the version is a pin or nothing: unset takes the newest pre-release, a tag
   });
 });
 
-test("the version is a pin or nothing: unset for the newest pre-release, kept as pinned, an empty save removes it", () => {
-  withHome(() => {
-    assert.equal(load().version, undefined);
-    save({ version: "pre3-v0.1.0" });
-    assert.equal(load().version, "pre3-v0.1.0");
-    save({ version: "" });
-    assert.equal(load().version, undefined);
-  });
-});
-
 test("a file that is not one this module wrote yields the defaults, silently", () => {
   withHome(() => {
     fs.mkdirSync(process.env.PITHAGORAS_NERVE_DATA_DIR!, { recursive: true });

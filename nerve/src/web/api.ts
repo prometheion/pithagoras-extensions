@@ -15,6 +15,7 @@ export interface NerveStatus {
   dashboardUrl: string;
   mcp: { registered: boolean; on: boolean; url?: string };
   center?: { name: string; url: string; pin: string; mcp: { mode: string; url?: string } };
+  centerError?: string; // the center stands but did not answer: what it said, so a broken login is not a quiet empty panel
   nodes: NerveNode[];
   sessions: { id: string; nodes?: string[] }[];
   alerts: unknown[];

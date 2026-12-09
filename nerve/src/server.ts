@@ -47,16 +47,12 @@ function client(settings: NerveSettings): CenterApi | undefined {
   return api;
 }
 
-/** Signs in (again, where the session is new or the center ended it) and answers the overview. */
-async function overview(settings: NerveSettings): Promise<CenterOverview | undefined> {
+/** Signs in (again, where the session is new or the center ended it) and answers the overview; a failure is said, not kept. */
+async function overview(settings: NerveSettings): Promise<CenterOverview> {
   const c = client(settings);
-  if (!c) return undefined;
-  try {
-    await c.login(settings.ownerToken!);
-    return await c.overview();
-  } catch {
-    return undefined;
-  }
+  if (!c) throw new Error("the center is not set up yet");
+  await c.login(settings.ownerToken!);
+  return await c.overview();
 }
 
 /** One of the Nerve releases, as the settings page's dropdown shows it. */
@@ -116,22 +112,21 @@ async function status(): Promise<Record<string, unknown>> {
     alerts: [] as unknown[],
     audit: [] as unknown[],
     center: undefined,
+    centerError: undefined,
   };
   if (state === "running" && settings.ownerToken) {
-    const ov = await overview(settings);
-    if (ov) {
+    try {
+      const ov = await overview(settings);
       out.center = { name: ov.center.name, url: ov.center.url, pin: ov.center.pin, mcp: ov.mcp };
       out.nodes = ov.nodes;
       out.sessions = ov.sessions;
       out.alerts = ov.alerts ?? [];
-    }
-    try {
-      const c = client(settings)!;
-      await c.login(settings.ownerToken!);
-      const audit = await c.audit();
+      // The session stands from the login of the overview: the audit is asked of the same client, not a second sign-in.
+      const audit = await client(settings)!.audit();
       out.audit = (audit.decisions ?? []).slice(0, 30);
-    } catch {
-      /* the pages did not answer: the overview above is all there is */
+    } catch (error) {
+      // The center stands but did not answer: what it said is shown, so a broken login is not a quiet empty panel.
+      out.centerError = (error as Error).message;
     }
   }
   return out;

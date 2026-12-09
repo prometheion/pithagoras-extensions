@@ -131,6 +131,7 @@ function NervePanel({ panel }: PanelProps) {
 
       {status.task ? <p className="text-fg-subtle">{status.task}…</p> : null}
       {status.error ? <p className="text-danger">{status.error}</p> : null}
+      {status.centerError ? <p className="text-danger">{status.centerError}</p> : null}
 
       {/* The nodes, online or not: what is paired, and what of it answers. */}
       {nodes.length === 0 ? (

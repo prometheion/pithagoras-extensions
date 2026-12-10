@@ -31,12 +31,14 @@ export interface NerveSettings {
   uiUrl?: string;
   /** Whether every call of the center's `execute` tool is put to the person before it runs (opt-in: off unless set). */
   approveExecute?: boolean;
-  /** The Nerve release's tag the center is taken from: a tag ("v0.0.8", "pre3-v0.1.0"), or unset for the newest pre-release. */
+  /** The Nerve release's tag the center is taken from: a tag ("v0.0.8", "pre3-v0.1.0"), or unset for the newest release. */
   version?: string;
   /** Whether the person stopped the center: it stays stopped across the portal's starts until it is started again. */
   stopped?: boolean;
-  /** The tag the center was last taken at (a pre-release read from the releases, or a pin): where the releases cannot be read, the center is taken at this one instead. The setup's alone. */
+  /** The tag the center was last taken at (a release or pre-release read from the releases, or a pin): where the releases cannot be read, the center is taken at this one instead. The setup's alone. */
   resolvedTag?: string;
+  /** Whether the stop of the half switched the MCP entry off (`enabled: false`): only those it switched off are switched on again by the next start. The stop's and the setup's alone, never a page's save. */
+  stopOff?: boolean;
 }
 
 const FILE = "settings.json";
@@ -68,6 +70,7 @@ export function load(): NerveSettings {
     if (typeof raw.approveExecute === "boolean") base.approveExecute = raw.approveExecute;
     if (typeof raw.stopped === "boolean") base.stopped = raw.stopped;
     if (typeof raw.version === "string" && raw.version.trim() !== "") base.version = raw.version.trim();
+    if (typeof raw.stopOff === "boolean") base.stopOff = raw.stopOff;
   } catch {
     /* missing, unreadable or not ours: the defaults stand */
   }
@@ -94,8 +97,7 @@ export function save(given: Partial<NerveSettings>): NerveSettings {
     if (value === "") delete next.version;
     else next.version = value;
   }
-  fs.mkdirSync(settingsRoot(), { recursive: true });
-  fs.writeFileSync(file(), JSON.stringify(next, null, 2) + "\n");
+  write(file(), next);
   return next;
 }
 
@@ -103,9 +105,35 @@ export function save(given: Partial<NerveSettings>): NerveSettings {
 export function saveSetup(found: Partial<Pick<NerveSettings, "ownerToken" | "harnessToken" | "mcpUrl" | "uiUrl" | "resolvedTag">>): NerveSettings {
   const next = load();
   Object.assign(next, found);
-  fs.mkdirSync(settingsRoot(), { recursive: true });
-  fs.writeFileSync(file(), JSON.stringify(next, null, 2) + "\n");
+  write(file(), next);
   return next;
+}
+
+/**
+ * Whether the stop of the half switched the MCP entry off: recorded before the switch-off is written, dropped when
+ * the next start switches the entry on again. Never taken from a page's save: `save` names its keys, and this is
+ * the stop's and the setup's alone.
+ */
+export function setStopOff(off: boolean): void {
+  const next = load();
+  if (off) next.stopOff = true;
+  else delete next.stopOff;
+  write(file(), next);
+}
+
+/**
+ * The settings written for this machine's user alone: the folder 0700, the file through a temporary one with 0600,
+ * narrowed and moved into place (the mode of a file that stands is not changed by a write). The file holds the owner
+ * token, which runs everything on every paired node, and the harness token: neither is anyone else's to read.
+ */
+function write(dest: string, next: NerveSettings): void {
+  const dir = path.dirname(dest);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = path.join(dir, `.${path.basename(dest)}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
+  // Where the temporary name stood before (a crashed run), it is narrowed anyway.
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, dest);
 }
 
 /** What the settings page is shown: everything but the tokens -- whether they are set, and nothing of them. */

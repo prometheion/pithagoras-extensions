@@ -5,9 +5,18 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { CenterApi } from "../src/center.ts";
 
+/** What the stand-in keeps of itself: how often it was signed in to, and a way to end the session as a center that
+ * aged it out does. */
+export interface Stand {
+  base: string;
+  logins: () => number;
+  invalidate: () => void;
+}
+
 /** A stand-in of the center's pages: the login, the overview, the pairing, the audit -- as the real ones answer. */
-async function withCenter(fn: (api: CenterApi) => Promise<void>): Promise<void> {
+async function withCenter(fn: (api: CenterApi, stand: Stand) => Promise<void>): Promise<void> {
   let session: string | undefined;
+  let logins = 0;
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -19,6 +28,7 @@ async function withCenter(fn: (api: CenterApi) => Promise<void>): Promise<void> 
       if (req.url === "/login") {
         const given = JSON.parse(body || "{}");
         if (given.token !== "nrv_owner_test") return send(401, { error: "wrong token" });
+        logins += 1;
         session = "s1";
         return send(200, { session: "s1" });
       }
@@ -39,28 +49,48 @@ async function withCenter(fn: (api: CenterApi) => Promise<void>): Promise<void> 
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const address = server.address() as { port: number };
-  const api = new CenterApi(`http://127.0.0.1:${address.port}`);
+  const base = `http://127.0.0.1:${address.port}`;
+  const api = new CenterApi(base, "nrv_owner_test");
   try {
-    await fn(api);
+    await fn(api, { base, logins: () => logins, invalidate: () => (session = undefined) });
   } finally {
     await new Promise<void>((done) => server.close(() => done()));
   }
 }
 
-test("the login takes the owner token and keeps the session for the calls after", async () => {
-  await withCenter(async (api) => {
-    await assert.rejects(() => api.login("wrong"), /wrong token/);
-    await api.login("nrv_owner_test");
+test("a call signs in as it needs to, and the session stands for the calls after", async () => {
+  await withCenter(async (api, stand) => {
     const overview = await api.overview();
     assert.equal(overview.center.name, "pithagoras");
     assert.equal(overview.nodes.length, 1);
     assert.equal(overview.nodes[0].online, true);
+    assert.equal(stand.logins(), 1);
+    // A call is not a handshake: the session stands, and a poll adds no sign-in to the center's log.
+    await api.overview();
+    await api.audit();
+    assert.equal(stand.logins(), 1);
+  });
+});
+
+test("a center that ended the session is signed in to again", async () => {
+  await withCenter(async (api, stand) => {
+    await api.overview();
+    stand.invalidate();
+    const overview = await api.overview();
+    assert.equal(overview.nodes.length, 1);
+    assert.equal(stand.logins(), 2);
+  });
+});
+
+test("a wrong token is said, not kept", async () => {
+  await withCenter(async (_api, stand) => {
+    const wrong = new CenterApi(stand.base, "nrv_owner_wrong");
+    await assert.rejects(() => wrong.overview(), /wrong token/);
   });
 });
 
 test("the pairing: a code with its link, and whether its machine has taken it", async () => {
   await withCenter(async (api) => {
-    await api.login("nrv_owner_test");
     const pairing = await api.newPairing();
     assert.equal(pairing.code, "CODE1");
     assert.ok(pairing.link.includes("CODE1"));
@@ -72,7 +102,6 @@ test("the pairing: a code with its link, and whether its machine has taken it", 
 
 test("the audit: what ran, newest first", async () => {
   await withCenter(async (api) => {
-    await api.login("nrv_owner_test");
     const audit = await api.audit();
     assert.equal(audit.decisions.length, 1);
   });

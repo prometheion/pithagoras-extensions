@@ -41,7 +41,7 @@ export default function SettingsPage() {
   useEffect(() => {
     loadStatus();
     // The dropdown's entries: every release and pre-release, newest first. A failure leaves the dropdown with its
-    // default alone -- the setup takes the newest pre-release then, as it always did.
+    // default alone -- the setup takes the newest release then, as it always did.
     void api.versions().then((r) => setVersions(r.versions), () => undefined);
   }, [loadStatus]);
 
@@ -55,6 +55,16 @@ export default function SettingsPage() {
       })
       .catch((e) => setError(sayError(e)));
   };
+
+  // While the setup runs: the page follows its task line every two seconds, as the panel does -- the status alone is
+  // read, so what the person is typing in the form is not taken away from under them.
+  useEffect(() => {
+    if (!status?.task) return;
+    const timer = setInterval(() => {
+      void api.status().then(setStatus, (e) => setError(sayError(e)));
+    }, 2_000);
+    return () => clearInterval(timer);
+  }, [status?.task]);
 
   const act = (fn: () => Promise<unknown>) => {
     setError(null);
@@ -156,7 +166,7 @@ export default function SettingsPage() {
         <label className="block">
           <span className="text-fg-subtle">{t("Version")}</span>
           <select className={portal.ui.classes.input} value={version} onChange={(e) => setVersion(e.target.value)}>
-            <option value="">{t("Newest pre-release (default)")}</option>
+            <option value="">{t("Newest (default)")}</option>
             {/* The pin stands as an entry of its own where the releases could not be read to list it: what is set is shown as set. */}
             {version && !versions.some((v) => v.tag === version) ? <option value={version}>{version}</option> : null}
             {versions.map((v) => (

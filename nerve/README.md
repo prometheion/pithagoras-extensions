@@ -33,11 +33,10 @@ allow it.
 
 ### The version
 
-The center is taken from the Nerve releases: the **newest pre-release** by default (the releases' own `latest` skips
-them, and the center's newest work stands there until it is a release). **Settings ▸ Nerve ▸ Version** pins any
-release or pre-release from a dropdown of them all; a changed version takes the program anew at the next start. Where
-the releases cannot be read, the center is taken at the tag it was last taken at, so a portal without reach to the
-releases still starts its center.
+The center is taken from the Nerve releases: the **newest** by default, release or pre-release alike. **Settings ▸
+Nerve ▸ Version** pins any release or pre-release from a dropdown of them all; a changed version takes the program
+anew at the next start. Where the releases cannot be read, the center is taken at the tag it was last taken at, so a
+portal without reach to the releases still starts its center.
 
 The container shares the portal's network namespace: the MCP endpoint stands on the portal's own loopback
 (`http://127.0.0.1:7481/mcp`, plain http as the center serves it there), the web UI and the node link listen beyond

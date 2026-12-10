@@ -2,7 +2,7 @@
  * the bootstrap's download, and the dashboard's way -- each without Docker, on the spec alone. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CONTAINER, VOLUME, IMAGE, NODE_PORT, UI_PORT, MCP_PORT, spec, mcpAddress, uiAddress, dashboardUrl, resolveTag, downloadUrl } from "../src/container.ts";
+import { CONTAINER, VOLUME, IMAGE, NODE_PORT, UI_PORT, MCP_PORT, spec, mcpAddress, uiAddress, dashboardUrl, resolveTag, downloadUrl, envMatches } from "../src/container.ts";
 import { defaults } from "../src/config.ts";
 
 test("the container is made with the center's own world: the volume, the shared network, the restart policy", () => {
@@ -35,24 +35,40 @@ test("the bootstrap takes the release's program for the architecture, at the tag
   assert.ok(cmd.includes("/state/version"));
 });
 
-test("the tag: the one the settings pin, or the newest pre-release of the releases", async () => {
+test("the tag: the one the settings pin, or the newest of the releases, release or pre-release alike", async () => {
   // A pinned tag stands as it is, without a word to the releases.
   assert.equal(await resolveTag("v0.0.8"), "v0.0.8");
   assert.equal(await resolveTag("  pre3-v0.1.0  "), "pre3-v0.1.0");
   // A pin that is no tag is refused: the container's shell script takes it as it stands.
   await assert.rejects(() => resolveTag('x" ; rm -rf / ; "'), /not a release tag/);
-  // Unpinned: the newest pre-release, read from the releases themselves -- against a stand-in, never the live API.
+  // Unpinned: the newest of the releases, read from the releases themselves -- against a stand-in, never the live
+  // API. A release that supersedes its pre-releases is taken, not the pre-release of the same version.
   const real = globalThis.fetch;
   const releases = (list: unknown[]) => (async () => new Response(JSON.stringify(list))) as typeof fetch;
   try {
-    globalThis.fetch = releases([{ tag_name: "v0.0.7", prerelease: false }, { tag_name: "pre8-v0.2.0", prerelease: true }]);
+    globalThis.fetch = releases([{ tag_name: "v0.1.0", prerelease: false }, { tag_name: "pre3-v0.1.0", prerelease: true }]);
+    assert.equal(await resolveTag(), "v0.1.0");
+    // Where the newest stands a pre-release, that is taken -- the center's newest work stands there until it is a release.
+    globalThis.fetch = releases([{ tag_name: "pre8-v0.2.0", prerelease: true }, { tag_name: "v0.1.0", prerelease: false }]);
     assert.equal(await resolveTag(), "pre8-v0.2.0");
-    // Where no pre-release stands, the setup is told so, rather than taking a release by mistake.
-    globalThis.fetch = releases([{ tag_name: "v0.0.7", prerelease: false }]);
-    await assert.rejects(() => resolveTag(), /no pre-release/);
+    // Where no release stands, the setup is told so.
+    globalThis.fetch = releases([]);
+    await assert.rejects(() => resolveTag(), /nothing to take/);
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test("the container's own environment is what is compared: the image's PATH stands beside it, unchanged", () => {
+  const wanted = spec(defaults(), "container:pithagoras", "pre3-v0.1.0").Env as string[];
+  // Docker's Config.Env holds the image's own entries beside the ones this extension wrote: they are not a change.
+  const withImageEnv = [...wanted, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"];
+  assert.ok(envMatches(withImageEnv, wanted));
+  // What this extension writes is compared: a changed name is a change.
+  const changed = wanted.map((e) => (e.startsWith("NERVE_CENTER_NAME=") ? "NERVE_CENTER_NAME=anders" : e));
+  assert.ok(!envMatches([...changed, "PATH=/usr/bin"], wanted));
+  // An entry the image holds that this extension does not write is no change either way.
+  assert.ok(!envMatches([...wanted, "HOME=/root"], [...wanted, "NERVE_CENTER_NAME=anders"]));
 });
 
 test("where the releases cannot be read, the tag the center was last taken at stands instead", async () => {

@@ -106,6 +106,18 @@ test("only the portal's own pages change anything; anyone may read", async () =>
   assert.equal(settings.name, "my-center");
 });
 
+test("the addresses are http or https, or they are refused: an href takes no javascript:", async () => {
+  // The dashboard and public URLs go into an href in the panel: a javascript: URL would run script in the portal's
+  // origin when it is clicked, in every person's panel.
+  assert.equal((await post("/settings", { dashboardUrl: "javascript:alert(1)" }, { origin })).status, 400);
+  assert.equal((await post("/settings", { publicUrl: "javascript:alert(1)" }, { origin })).status, 400);
+  assert.equal((await post("/settings", { dashboardUrl: "data:text/html,<script>" }, { origin })).status, 400);
+  const saved = await post("/settings", { dashboardUrl: "https://nerve.home:7480" }, { origin });
+  assert.equal(saved.status, 200);
+  const settings = (await (await get("/settings")).json()) as any;
+  assert.equal(settings.dashboardUrl, "https://nerve.home:7480");
+});
+
 test("a version pin is a tag or it is refused, and a tag stands as saved", async () => {
   // A pin that is no tag is said so as it is saved, not only where the center is taken.
   assert.equal((await post("/settings", { version: 'x" ; rm -rf / ; "' }, { origin })).status, 400);

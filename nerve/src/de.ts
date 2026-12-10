@@ -42,7 +42,7 @@ export const de = {
   "Every call of the center's execute tool is put to you before it runs. Off, it runs as the center's own checkers allow it.":
     "Jeder Aufruf des execute-Tools des Zentrums wird dir vor der Ausführung gezeigt. Aus, läuft es, wie die eigenen Checker des Zentrums es erlauben.",
   "Version": "Version",
-  "Newest pre-release (default)": "Neueste Pre-Release (Standard)",
+  "Newest (default)": "Neueste (Standard)",
   " (pre-release)": " (Pre-Release)",
   "Save": "Speichern",
   "Saved": "Gespeichert",

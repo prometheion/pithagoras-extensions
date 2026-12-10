@@ -50,6 +50,23 @@ function NervePanel({ panel }: PanelProps) {
     };
   }, [loadStatus]);
 
+  // While the panel stands: a node that goes offline or comes back is noticed without a focus or a press -- the
+  // status is read again every twenty seconds while the page is visible. Each read is a few calls at the center, so
+  // the interval is slow.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") loadStatus();
+    }, 20_000);
+    return () => clearInterval(timer);
+  }, [loadStatus]);
+
+  // While the setup runs: it takes seconds to minutes, and the panel follows its task line every two seconds.
+  useEffect(() => {
+    if (!status?.task) return;
+    const timer = setInterval(loadStatus, 2_000);
+    return () => clearInterval(timer);
+  }, [status?.task, loadStatus]);
+
   // While a pairing code stands: whether its machine has taken it, read again every two seconds until it has.
   useEffect(() => {
     if (!pairing) return;

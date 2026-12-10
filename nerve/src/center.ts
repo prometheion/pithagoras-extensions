@@ -2,7 +2,7 @@
  * The center's own API, as its web UI's pages use it (docs/dev/web-uis.md): sign in with the owner token, then read
  * the overview (the nodes, the sessions, the alerts), the audit and the stats, make pairing codes and harness tokens.
  * One client per portal, kept: the session it signs in with stands until the center ends it, and a call is not a
- * handshake.
+ * handshake -- a call signs in only where the client holds no session yet, and again where the center answers 401.
  */
 import { centerFetch } from "./net";
 
@@ -46,10 +46,25 @@ export interface PairStatus {
   node?: { id: string; name: string; platform: string } | null;
 }
 
+/** What a call of the center's API came to when it failed: what it said, and the status it answered with. */
+export class CenterError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 export class CenterApi {
   private session: string | undefined;
 
-  constructor(private base: string) {}
+  /** The center's pages and the owner token that signs in to them: the client holds the token so that a call can
+   * sign in as it needs to, and again where the center ended the session. */
+  constructor(
+    private base: string,
+    private ownerToken: string,
+  ) {}
 
   private async call(method: "GET" | "POST", path: string, body?: unknown): Promise<any> {
     const headers: Record<string, string> = {};
@@ -62,36 +77,49 @@ export class CenterApi {
     } catch {
       /* not JSON: the status and the text are all there is */
     }
-    if (res.status < 200 || res.status >= 300) throw new Error(String(data.error ?? `${res.status}`));
+    if (res.status < 200 || res.status >= 300) throw new CenterError(String(data.error ?? res.status), res.status);
     return data;
   }
 
   /** Signs in with the owner token; the session stands for the calls after. */
-  async login(ownerToken: string): Promise<void> {
-    const res = await this.call("POST", "/login", { token: ownerToken });
+  async login(): Promise<void> {
+    const res = await this.call("POST", "/login", { token: this.ownerToken });
     if (typeof res.session !== "string") throw new Error("the center did not answer a session");
     this.session = res.session;
   }
 
+  /** One call with the session it stands on: a sign-in only where the client holds none, and one more where the
+   * center answered 401 (a session it ended while this one slept). */
+  private async withSession<T>(call: () => Promise<T>): Promise<T> {
+    if (!this.session) await this.login();
+    try {
+      return await call();
+    } catch (error) {
+      if (!(error instanceof CenterError) || error.status !== 401) throw error;
+      await this.login();
+      return await call();
+    }
+  }
+
   overview(): Promise<CenterOverview> {
-    return this.call("GET", "/api/overview");
+    return this.withSession(() => this.call("GET", "/api/overview"));
   }
 
   audit(): Promise<{ decisions: unknown[] }> {
-    return this.call("GET", "/api/audit");
+    return this.withSession(() => this.call("GET", "/api/audit"));
   }
 
   /** A pairing code for one more machine, with the link its Nerve app opens. */
   newPairing(): Promise<Pairing> {
-    return this.call("POST", "/api/pair");
+    return this.withSession(() => this.call("POST", "/api/pair"));
   }
 
   pairingStatus(code: string): Promise<PairStatus> {
-    return this.call("POST", "/api/pair/status", { code });
+    return this.withSession(() => this.call("POST", "/api/pair/status", { code }));
   }
 
   /** A harness token for the MCP endpoint, shown once: it is kept where the setup put it. */
   createToken(label: string): Promise<{ token: string }> {
-    return this.call("POST", "/api/tokens/create", { label });
+    return this.withSession(() => this.call("POST", "/api/tokens/create", { label }));
   }
 }

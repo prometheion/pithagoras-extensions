@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { load, save, saveSetup, view, defaults } from "../src/config.ts";
+import { load, save, saveSetup, setStopOff, view, defaults } from "../src/config.ts";
 
 function withHome(fn: () => void): void {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "nerve-settings-"));
@@ -95,5 +95,32 @@ test("the stop stands as the stop button leaves it, and the last tag as the setu
     // A page's save takes no resolved tag: that is the setup's alone, as the tokens are.
     save({ resolvedTag: "somewhere-else" });
     assert.equal(load().resolvedTag, "pre3-v0.1.0");
+  });
+});
+
+test("the settings file is for this machine's user alone: the folder 0700, the file 0600", () => {
+  withHome(() => {
+    save({ name: "heimlich" });
+    const dir = process.env.PITHAGORAS_NERVE_DATA_DIR!;
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(path.join(dir, "settings.json")).mode & 0o777, 0o600);
+    // The setup's write narrows the same way, and a file that stands is narrowed rather than left at its mode.
+    saveSetup({ ownerToken: "nrv_owner_test" });
+    assert.equal(fs.statSync(path.join(dir, "settings.json")).mode & 0o777, 0o600);
+  });
+});
+
+test("the stop's record of the MCP entry it switched off is the stop's alone", () => {
+  withHome(() => {
+    assert.equal(load().stopOff, undefined);
+    setStopOff(true);
+    assert.equal(load().stopOff, true);
+    // A page's save keeps it, but never takes it: the record is the stop's and the setup's alone.
+    save({ name: "x" });
+    assert.equal(load().stopOff, true);
+    save({ stopOff: false } as never);
+    assert.equal(load().stopOff, true);
+    setStopOff(false);
+    assert.equal(load().stopOff, undefined);
   });
 });

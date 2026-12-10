@@ -21,13 +21,13 @@ const REPO = "prometheion/nerve-protocol";
 export const TAG = /^[A-Za-z0-9._-]+$/;
 
 /**
- * The release's tag the center is taken from: the one the settings pin, or the newest pre-release -- the releases'
- * own `latest` skips them, and the center's newest work stands there until it is a release. Read from the GitHub
- * API, which needs no token at this rate. Where the releases cannot be read (no reach, no answer in time, no
- * pre-release left), the `fallback` -- the tag the center was last taken at -- stands instead, so a portal that
- * cannot reach the releases still starts its center; where no tag stands in its place either, the failure is the
- * setup's to say. The tag stands in the container's shell script and in the download address, so it is checked to
- * be a tag and nothing else.
+ * The release's tag the center is taken from: the one the settings pin, or the newest of the releases -- release or
+ * pre-release alike, the releases standing newest first, so a release that supersedes its pre-releases is taken and
+ * not the pre-release of the same version. Read from the GitHub API, which needs no token at this rate. Where the
+ * releases cannot be read (no reach, no answer in time, none left), the `fallback` -- the tag the center was last
+ * taken at -- stands instead, so a portal that cannot reach the releases still starts its center; where no tag stands
+ * in its place either, the failure is the setup's to say. The tag stands in the container's shell script and in the
+ * download address, so it is checked to be a tag and nothing else.
  */
 export async function resolveTag(pinned?: string, fallback?: string): Promise<string> {
   if (pinned && pinned.trim() !== "") {
@@ -42,10 +42,10 @@ export async function resolveTag(pinned?: string, fallback?: string): Promise<st
     });
     if (!res.ok) throw new Error(`the Nerve releases could not be read (${res.status}): ${res.statusText}`);
     const releases = (await res.json()) as { tag_name: string; prerelease: boolean }[];
-    const pre = releases.find((r) => r.prerelease);
-    if (!pre) throw new Error("the Nerve releases hold no pre-release to take");
-    if (!TAG.test(pre.tag_name)) throw new Error(`the newest pre-release is tagged "${pre.tag_name}", which is not a tag this extension can take`);
-    return pre.tag_name;
+    const newest = releases[0];
+    if (!newest) throw new Error("the Nerve releases hold nothing to take");
+    if (!TAG.test(newest.tag_name)) throw new Error(`the newest release is tagged "${newest.tag_name}", which is not a tag this extension can take`);
+    return newest.tag_name;
   } catch (error) {
     if (fallback && TAG.test(fallback)) return fallback;
     throw error;
@@ -140,6 +140,15 @@ export async function containerState(d: Docker, name = CONTAINER): Promise<strin
   return found?.state ?? "absent";
 }
 
+/** Whether the container's environment is what this extension asked for: only the entries this extension writes
+ * (the ones starting with `NERVE_CENTER_`) are compared -- the image's own (its `PATH` and the like) stand beside
+ * them in Docker's `Config.Env` and are not this extension's to say, and comparing them would make every container
+ * look changed and be made anew on every call. */
+export function envMatches(inspectEnv: string[], wantedEnv: string[]): boolean {
+  const own = (env: string[]) => JSON.stringify(env.filter((e) => e.startsWith("NERVE_CENTER_")).sort());
+  return own(inspectEnv) === own(wantedEnv);
+}
+
 /**
  * The container made and started, from the settings and the tag the center is taken from: the volume there, the image
  * taken, the container made anew where what it was made with is no longer what the settings say (the name, the
@@ -164,7 +173,7 @@ export async function ensure(d: Docker, settings: NerveSettings): Promise<string
     const cmd = inspect?.Config?.Cmd ?? [];
     const same =
       inspect?.HostConfig?.NetworkMode === networkMode &&
-      JSON.stringify(env) === JSON.stringify((spec(settings, networkMode, tag) as { Env: string[] }).Env) &&
+      envMatches(env, (spec(settings, networkMode, tag) as { Env: string[] }).Env) &&
       JSON.stringify(cmd) === JSON.stringify((spec(settings, networkMode, tag) as { Cmd: string[] }).Cmd);
     if (!same) {
       done.push(`making the container anew (its settings changed)`);
@@ -223,9 +232,16 @@ export async function awaitCenter(d: Docker, withinMs = 180_000): Promise<void> 
  */
 export async function ownerToken(d: Docker): Promise<string> {
   const res = await d.containers.exec(CONTAINER, [BIN, "owner-token"], { timeoutMs: 30_000 });
-  const found = /nrv_owner_[A-Za-z0-9]+/.exec(res.output ?? "");
-  // What the center said stands in the error and the status shows it to every signed-in person of the portal: a token
-  // in that saying is not said, but covered.
-  if (!found) throw new Error(`the center did not answer an owner token: ${(res.output ?? "").trim().slice(0, 200).replace(/nrv_[A-Za-z0-9]+/g, "nrv_\u2026")}`);
-  return found[0];
+  const out = res.output ?? "";
+  // The token as the whole word of the center's own `Token` row, a whole non-blank run where the row is not there:
+  // a character class would cut a token with a dash or an underscore of its own short (an owner may write a token of
+  // their own into the state), and the cut token would fail every sign-in after.
+  const row = /^\s*Token\s*[:=]?\s+(\S+)/im.exec(out);
+  const token = row?.[1] ?? /nrv_\S+/.exec(out)?.[0];
+  if (!token || !token.startsWith("nrv_")) {
+    // What the center said is kept out of the message: it may hold a token of the owner's own making, and the message
+    // stands in the status for every signed-in person of the portal. The exit code says as much as is needed.
+    throw new Error(`the center did not answer an owner token (exit code ${res.exitCode ?? "none"})`);
+  }
+  return token;
 }

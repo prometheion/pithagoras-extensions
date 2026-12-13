@@ -1,0 +1,7 @@
+/* @pithagoras/nerve -- its own chrome: the panel beside the chat is Tailwind utilities over the portal's theme
+   variables; this file holds only what the utilities do not reach. */
+
+/* The pairing code and the link: they break where they must, never push the panel wide. */
+.nerve-pairing {
+  overflow-wrap: anywhere;
+}

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import type { Chat, ServerPortal } from "@pithagoras/extension-api/server";
+import { inChatFolder, refusal } from "../../../shared/chat-folder";
 import type { CallHooks, Part } from "../../../shared/relay";
 
 /**
@@ -31,9 +32,6 @@ import type { CallHooks, Part } from "../../../shared/relay";
 /** The folder in a chat's folder that Blender's renders are put in, for the chat to show them. */
 export const RENDERS = "blender-renders";
 
-/** The code of a refusal of `portal.files` (see FileRefusal), or nothing for another error. */
-const refusal = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
-
 /** A name made here: the time, and something that tells two in one second apart. */
 const fileName = (): string => `render-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-${randomBytes(3).toString("hex")}.png`;
 
@@ -54,24 +52,11 @@ function renderedName(parts: Part[]): string | undefined {
 /** Whether a path in the chat's folder, relative to it, is one of a script that is run: see above. */
 const runnable = (rel: string): boolean => rel.endsWith(".py") && !rel.split(path.sep).some((name) => name.startsWith("."));
 
-/**
- * Where `given` is in the chat's folder `base`, relative to it: a path relative to the folder, or absolute inside it,
- * as it really is or as the chat names it (`workspace`, which can reach it through a link). Nothing for a path
- * outside it, or the folder itself.
- */
-function inFolder(chat: Chat, base: string, given: string): string | undefined {
-  const below = (root: string, at: string) => {
-    const rel = path.relative(root, at);
-    return rel && rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel) ? rel : undefined;
-  };
-  return below(base, path.resolve(base, given)) ?? below(path.resolve(chat.workspace), path.resolve(chat.workspace, given));
-}
-
 export function blenderCalls(portal: ServerPortal): Record<string, CallHooks> {
   /** The script `given`, read as the chat's agent would read it: its path in the chat's folder, and its text. */
   function script(chat: Chat, given: string): { rel: string; text: string } {
     const base = portal.chats.folder(chat.id);
-    const rel = inFolder(chat, base, given);
+    const rel = inChatFolder(chat, base, given);
     if (!rel) throw new Error(`${given} is not in this chat's folder: only a script there can be run. Save it there first.`);
     if (!runnable(rel)) throw new Error(`${given} is not a script that can be run: only a .py file is, in no hidden folder and with no hidden name.`);
     let read;

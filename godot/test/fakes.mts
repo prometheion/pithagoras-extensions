@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -157,8 +157,60 @@ export function fakeDocker(options: { owner?: string; gpus?: string; noGpu?: str
   return { docker, containers, volumes, networks, images, calls, state, foreign };
 }
 
+/**
+ * A portal for the server half: an Express router, what it offered and registered, a folder of its own, and the folder
+ * of the chat its tools are called in (`chatDir`), read and written through `files` as the portal's own functions do,
+ * by a path from that folder. `chats.folder` gives that folder as the portal does, as it really is, while the chat
+ * names it as it was given (`chat.workspace`, which a test can make a link). Every file opened is kept with the options
+ * it was asked with (`opened`), and every folder made or held to (`folders`); `files.refuse` makes the next open throw a
+ * refusal with that code, as the portal's checks do, and `files.refuseFolder` the holding of a folder (`identity`).
+ */
 export function fakePortal(docker?: Docker) {
   const dataDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "flair-godot-")));
+  const chatDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "flair-godot-chat-")));
+  const chat = { id: "chat-1", title: "", workspace: chatDir, status: "idle" };
+  const opened: { rel: string; options: unknown }[] = [];
+  const folders: { made?: string; held?: string; options: unknown }[] = [];
+  const refused = (code: string, message: string) => Object.assign(new Error(message), { code });
+  const files = {
+    refuse: undefined as string | undefined,
+    refuseFolder: undefined as string | undefined,
+    open(base: string, rel: string, asked?: unknown) {
+      opened.push({ rel, options: asked });
+      if (files.refuse) throw refused(files.refuse, `refused: ${rel}`);
+      if (path.isAbsolute(rel) || rel.split(/[/\\]/).includes("..")) throw refused("invalid", `not inside: ${rel}`);
+      const full = path.join(base, rel);
+      if (!existsSync(full)) throw refused("missing", `no such file: ${rel}`);
+      if (!statSync(full).isFile()) throw refused("invalid", `not a plain file: ${rel}`);
+      const { size, mtimeMs } = statSync(full);
+      return { fd: openSync(full, "r"), size, name: path.basename(rel), mtime: mtimeMs, change: String(mtimeMs) };
+    },
+    makeFolder(base: string, rel: string, name: string, asked?: unknown) {
+      folders.push({ made: path.join(rel, name), options: asked });
+      const made = path.join(base, rel, name);
+      if (existsSync(made)) throw refused("exists", `${name} is there already`);
+      mkdirSync(made);
+      return path.join(rel, name);
+    },
+    /** As the portal's: a folder that is there, or it is refused. */
+    identity(base: string, rel: string, asked?: unknown) {
+      folders.push({ held: rel, options: asked });
+      if (files.refuseFolder) throw refused(files.refuseFolder, `refused: ${rel}`);
+      const full = path.join(base, rel);
+      if (!existsSync(full)) throw refused("missing", `no such folder: ${rel}`);
+      const found = lstatSync(full, { bigint: true });
+      if (!found.isDirectory()) throw refused("invalid", `not a folder: ${rel}`);
+      return { dev: String(found.dev), ino: String(found.ino) };
+    },
+    /** As the portal's: never over something that is there, a name that is taken gets a number. */
+    create(base: string, rel: string, name: string, data: Buffer) {
+      const ext = path.extname(name);
+      let made = name;
+      for (let n = 2; existsSync(path.join(base, rel, made)); n++) made = `${name.slice(0, name.length - ext.length)} (${n})${ext}`;
+      writeFileSync(path.join(base, rel, made), data, { flag: "wx" });
+      return path.join(rel, made);
+    },
+  };
   const offered: (() => { name: string; description?: string }[])[] = [];
   const factories: ((pi: any, chat: any) => void)[] = [];
   const upgrades: ((...args: any[]) => void)[] = [];
@@ -180,17 +232,22 @@ export function fakePortal(docker?: Docker) {
         counts.reloads++;
         return { reloaded: 0, waiting: 0 };
       },
+      folder: (id: string) => {
+        if (id !== chat.id) throw new Error(`no chat ${id}`);
+        return realpathSync(chat.workspace);
+      },
     },
     extensions: { use: () => docker },
+    files,
   };
   /** The tools a chat's pi would be given now. */
   const registered = () => {
     const tools: any[] = [];
-    for (const f of factories) f({ registerTool: (t: any) => tools.push(t) }, { id: "chat-1", title: "", workspace: "/tmp", status: "idle" });
+    for (const f of factories) f({ registerTool: (t: any) => tools.push(t) }, chat);
     return tools;
   };
   const listed = () => offered.flatMap((fn) => fn());
-  return { portal: portal as any, dataDir, lines, counts, registered, listed, upgrades, router };
+  return { portal: portal as any, dataDir, lines, counts, registered, listed, upgrades, router, chat, chatDir, files, opened, folders };
 }
 
 /**
@@ -203,15 +260,31 @@ export async function fakeMcp(token: string | (() => string)) {
   /** The paths it was asked for besides /mcp and /api/state, in order. */
   const served: string[] = [];
   const answers = new Map<string, any>();
+  /** The files the portal sent (POST /api/files/stage), by the id answered, with the headers they came with. */
+  const staged = new Map<string, { bytes: Buffer; headers: http.IncomingHttpHeaders }>();
+  /** The project's files the portal may fetch (GET /api/files/download), by res:// path. */
+  const project = new Map<string, Buffer>();
   let instructions = LISTED.instructions;
   let tools = TOOLS;
   const server = http.createServer((req, res) => {
-    let body = "";
-    req.on("data", (c) => (body += c));
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
       if (req.headers.authorization !== `Bearer ${expected()}`) {
         res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "not connected" }));
         return;
+      }
+      if (req.url === "/api/files/stage" && req.method === "POST") {
+        const id = `staged${staged.size + 1}`;
+        staged.set(id, { bytes: Buffer.concat(chunks), headers: req.headers });
+        return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ staged: id, bytes: Buffer.concat(chunks).length }));
+      }
+      if (req.url?.startsWith("/api/files/download?")) {
+        const asked = new URL(req.url, "http://x").searchParams.get("path") ?? "";
+        const file = project.get(asked);
+        if (!file) return void res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: `no such file: ${asked}` }));
+        return void res.writeHead(200, { "content-type": "application/octet-stream" }).end(file);
       }
       if (req.url === "/api/state") {
         return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ready: true, editor: "running", project: "starter", renderer: "forward_plus", busy: null, restarts: 0, adapter: "NVIDIA GeForce RTX 3060", godot: "4.7.2.stable", log: [{ line: "the activity log" }] }));
@@ -252,6 +325,8 @@ export async function fakeMcp(token: string | (() => string)) {
     served,
     upgrades,
     answers,
+    staged,
+    project,
     setInstructions: (text: string) => void (instructions = text),
     setTools: (next: typeof TOOLS) => void (tools = next),
     close: () =>

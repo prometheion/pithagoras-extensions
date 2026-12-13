@@ -28,6 +28,8 @@ export const de: Record<string, string> = {
   "Reading a project file": "Liest eine Projektdatei",
   "Writing a project file": "Schreibt eine Projektdatei",
   "Deleting a project file": "Löscht eine Projektdatei",
+  "Importing a file into the project": "Importiert eine Datei ins Projekt",
+  "Saving a project file in the chat": "Speichert eine Projektdatei im Chat",
   "Reading the scene tree": "Liest den Szenenbaum",
   "Opening a scene": "Öffnet eine Szene",
   "Creating a scene": "Legt eine Szene an",

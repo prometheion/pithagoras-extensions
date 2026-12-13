@@ -9,7 +9,7 @@ portal's own sign-in, and adds the token on the way, and relays the MCP tools to
 
     /stream/...          the Selkies stream (its WebSocket and its API), piped to Selkies on its Unix socket
     /files/<path>        exports and recordings, for download
-    /api/...             what the viewer page calls
+    /api/...             what the viewer page calls, and the files import_file and export_file carry (/api/files/...)
     /mcp                 MCP over Streamable HTTP: POST JSON-RPC, JSON replies
     /healthz             liveness, the one route without the token
 
@@ -93,6 +93,11 @@ RENDERERS = ("forward_plus", "mobile", "gl_compatibility")
 FEATURE = {"forward_plus": "Forward Plus", "mobile": "Mobile", "gl_compatibility": "GL Compatibility"}
 MAX_BODY = 64 * 1024 * 1024
 MAX_UPLOAD = 2 * 1024 ** 3
+# A file import_file, export_file and the panel's Upload files carry: sent as it is, never as base64. The editor imports
+# it on its main thread, which a larger one would hold for minutes.
+MAX_IMPORT = 256 * 1024 ** 2
+STAGED = os.path.join(TMP, "staged")   # what the portal sent for an import_file call, until the call takes it
+STAGED_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def free_port():
@@ -950,6 +955,124 @@ def unpack_project(zip_path, name_hint):
     return name
 
 
+# ---- files brought into the open project and taken out of it ---------------------------------------------------
+#
+# import_file: the portal reads a file of the chat's folder as the chat's agent and sends its bytes as they are
+# (POST /api/files/stage, streamed to a staged file here), then calls import_file with the staged file's id, which puts
+# it into the project and has the editor import it. The panel's Upload files does both in one request
+# (POST /api/files/upload). export_file: the call says which file and how large it is, and the portal fetches its bytes
+# (GET /api/files/download). None of it passes through the model as base64.
+
+def human(n):
+    """A size as people read it: 512 bytes, 48.2 KB, 1.4 MB."""
+    if n < 1024:
+        return f"{n} bytes"
+    for unit in ("KB", "MB", "GB"):
+        n /= 1024
+        if n < 1024 or unit == "GB":
+            return f"{n:.1f} {unit}"
+
+
+def stage_body(rfile, n):
+    """Writes a request body of n bytes to a staged file and returns its id. A staged file no call took within an hour
+    is removed with the next one."""
+    if not 0 <= n <= MAX_IMPORT:
+        raise ToolError(f"a file is at most {MAX_IMPORT} bytes (256 MB) here; this one is {n} bytes")
+    os.makedirs(STAGED, exist_ok=True)
+    for old in os.listdir(STAGED):
+        try:
+            if time.time() - os.path.getmtime(os.path.join(STAGED, old)) > 3600:
+                os.remove(os.path.join(STAGED, old))
+        except OSError:
+            pass
+    sid = secrets.token_hex(16)
+    path = os.path.join(STAGED, sid)
+    try:
+        with open(path, "xb") as f:
+            left = n
+            while left:
+                chunk = rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    raise ToolError("the upload was cut off")
+                f.write(chunk)
+                left -= len(chunk)
+    except BaseException:
+        os.remove(path)
+        raise
+    return sid
+
+
+def staged_file(sid):
+    path = os.path.join(STAGED, str(sid))
+    if not STAGED_ID.fullmatch(str(sid)) or not os.path.isfile(path):
+        raise ToolError("the file sent for this import is not here (one is kept for an hour); call import_file again")
+    return path
+
+
+def import_target(to, name):
+    """The res:// path and the absolute path a file called `name` goes to for `to`: into the folder `to` names (the
+    project's root by default, a path that ends in /, or a folder that is there), or at `to` itself."""
+    name = os.path.basename(str(name or ""))
+    if name in ("", ".", ".."):
+        raise ToolError("the file has no name")
+    to = str(to or "res://").strip()
+    res, full = resolve_res(to)
+    if to.endswith("/") or os.path.isdir(full):
+        res, full = resolve_res(res + name if res.endswith("/") else f"{res}/{name}")
+    if res == "res://" or res.endswith("/"):
+        raise ToolError("give a file path or a folder to put the file in")
+    if os.path.basename(full) == "project.godot":
+        raise ToolError("project.godot is managed by the editor; change project settings with execute_gdscript")
+    if os.path.isdir(full):
+        raise ToolError(f"{res} is a folder; end to with / to put the file in it")
+    return res, full
+
+
+def import_file(src, to, name):
+    """Puts the staged file `src` into the open project for `to` (see import_target), replacing a file that is there,
+    and has the editor import it; one that cannot be put there is removed. What it became: its res:// path, its size,
+    the type the editor knows it as ("" for a file Godot loads no resource from), and the first error or warning the
+    editor printed about it."""
+    try:
+        res, full = import_target(to, name)
+        replaced = os.path.isfile(full)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        os.chmod(src, 0o644)
+        os.replace(src, full)
+    finally:
+        if os.path.exists(src):
+            os.remove(src)
+    out = {"path": res, "bytes": os.path.getsize(full), "replaced": replaced}
+    if not EDITOR_READY.is_set():
+        out["note"] = "the editor is not running, and imports it when it starts"
+        return out
+    mark = EDITOR_OUT.mark()
+    got = bridge("import_files", {"paths": [res]}, timeout=280)["files"][0]
+    out.update(type=got["type"], known=got["known"], imported=got["imported"])
+    said = [l for l in error_lines(output_since(mark, 0.05)) if not l[:1].isspace() and (res in l or os.path.basename(full) in l)]
+    errors = [l for l in said if "WARNING" not in l.split(":", 1)[0]]
+    if errors or said:
+        out["error" if errors else "warning"] = (errors or said)[0]
+    return out
+
+
+def import_line(out):
+    """What import_file answers: one line. The type is the one it was imported as: one that failed has none."""
+    failed = not out.get("note") and (bool(out.get("error")) or (out["known"] and not out["imported"]))
+    line = f"{out['path']}: " + (f"{out['type']}, " if out.get("type") and not failed else "") + human(out["bytes"])
+    if out.get("note"):
+        line += f"; {out['note']}"
+    elif failed:
+        line += ", not imported: " + (re.sub(r"^ERROR: ", "", out["error"]) if out.get("error") else "the editor's output says why (get_output)")
+    elif not out["known"]:
+        line += ", kept as a plain file (not a kind of file Godot loads a resource from)"
+    if out.get("warning"):
+        line += f"; {out['warning']}"
+    if out["replaced"]:
+        line += " (it replaced the file that was there)"
+    return line
+
+
 # ---- command-line jobs -------------------------------------------------------------------------------------------
 
 def run_job(argv, timeout, env=None, cwd=None, allow_timeout=False):
@@ -1321,6 +1444,23 @@ def t_delete_file(a, ctx):
         if os.path.exists(full + extra):
             os.remove(full + extra)
     return {"deleted": res}
+
+
+def t_import_file(a, ctx):
+    if not a.get("staged"):
+        raise ToolError("import_file takes the file the Pithagoras portal reads from your own files (path) and sends "
+                        "here; without the portal, use write_file with content_base64")
+    return import_line(import_file(staged_file(a["staged"]), a.get("to"), a.get("name")))
+
+
+def t_export_file(a, ctx):
+    res, full = resolve_res(a.get("from"), must_exist=True)
+    if not os.path.isfile(full):
+        raise ToolError(f"{res} is a folder; export_file copies one file")
+    size = os.path.getsize(full)
+    if size > MAX_IMPORT:
+        raise ToolError(f"{res} is {size} bytes, over the {MAX_IMPORT} bytes (256 MB) export_file takes")
+    return {"path": res, "bytes": size}
 
 
 def t_get_scene_tree(a, ctx):
@@ -1722,14 +1862,28 @@ TOOLS = [
            "max_bytes": {"type": "integer", "default": 1048576}}, ["path"])),
     ("write_file", t_write_file, "Create or overwrite a file in the open project. The editor writes it, so it "
      "notices at once: a script open in the script editor shows the new text, an open scene reloads. Use "
-     "attach_script to put a script on a node.",
+     "attach_script to put a script on a node. For an image, sound, font or model in your own files, use import_file.",
      _obj({"path": {"type": "string", "description": RES},
            "content": {"type": "string", "description": "Text (UTF-8)"},
-           "content_base64": {"type": "string", "description": "Binary content, base64"}}, ["path"])),
+           "content_base64": {"type": "string", "description": "Binary content, base64 (small files only)"}}, ["path"])),
     ("delete_file", t_delete_file, "Delete a file of the open project (with its .import / .uid companions). A "
      "scene that is open in the editor has its tab closed first (dropping unsaved changes in it), so no later save "
      "writes it back.",
      _obj({"path": {"type": "string", "description": RES}}, ["path"])),
+    ("import_file", t_import_file, "Copy a file from your own files into the open project, up to 256 MB, and have "
+     "the editor import it at once: an image becomes a texture, a sound an AudioStream, a font a FontFile, a .glb or "
+     ".gltf model a scene to instance. Any other file is copied as it is. Returns its res:// path, the type Godot "
+     "imported it as, its size, and any import error.",
+     _obj({"path": {"type": "string", "description": "The file in your own files, relative to the chat's folder or "
+                                                     "absolute inside it"},
+           "to": {"type": "string", "default": "res://", "description": "A res:// folder ending in / to put it in "
+                  "under its own name, or a res:// file path. A file there is replaced."}}, ["path"])),
+    ("export_file", t_export_file, "Copy a file of the open project into your own files (up to 256 MB), where the "
+     "person sees it in the chat: a texture, a scene, a sound. Returns where it was saved.",
+     _obj({"from": {"type": "string", "description": RES},
+           "path": {"type": "string", "description": "Where in your own files: a folder ending in /, or a file path, "
+                    "relative to the chat's folder. Default: the file's own name in the chat's folder. A name that is "
+                    "taken gets a number."}}, ["from"])),
     ("get_scene_tree", t_get_scene_tree, "The scene open in the editor as a tree: name, type, path (relative to the "
      "root, which is what node arguments take), script, and a few key values (position, size, text, texture, shape).",
      _obj({"max_depth": {"type": "integer", "default": 12}})),
@@ -1745,7 +1899,8 @@ TOOLS = [
     ("add_node", t_add_node, "Add a node to the edited scene, through the editor's undo history, and select it so "
      "it shows in the Scene dock and Inspector. Give type for a new node or scene to instance a .tscn. " + VALUE_NOTE,
      _obj({"type": {"type": "string", "description": "Node class (Sprite2D, CharacterBody2D, Label, ...) or a class_name script"},
-           "scene": {"type": "string", "description": "A .tscn to instance instead of type. " + RES},
+           "scene": {"type": "string", "description": "A scene to instance instead of type: a .tscn, or an imported "
+                     ".glb / .gltf. " + RES},
            "name": {"type": "string"},
            "parent": {"type": "string", "default": ".", "description": "Path from the scene root (\".\" is the root)"},
            "properties": {"type": "object", "description": "Property name -> value, set before the node is added"}})),
@@ -1866,10 +2021,11 @@ MCP_INSTRUCTIONS = (
     "panel beside the chat, and one editor is shared by every chat and the person, so check list_projects before you "
     "replace what is open. Every editor edit you make (add_node, set_property, attach_script, write_file, ...) happens "
     "in that editor and goes through its undo history. Typical loop: list_projects / new_project / open_project -> "
+    "import_file the images, sounds, fonts and models in your own files -> "
     "open_scene or new_scene -> add_node / set_property / attach_script -> save_scene -> check_scripts -> run_project -> "
     "play it with game_input, look with game_state, screenshot(target=game) and get_output -> fix -> write a test in "
     "res://tests/ and run_playtest -> stop -> record or export. File paths are res:// paths inside the "
-    "open project; nothing outside it can be read or written. Property values are JSON: [x, y] for Vector2, "
+    "open project; only import_file and export_file reach your own files. Property values are JSON: [x, y] for Vector2, "
     "\"#rrggbb\" for Color, \"res://...\" to load a resource, {\"type\": \"RectangleShape2D\", \"size\": [32, 32]} "
     "for a new resource, {\"$expr\": \"...\"} for any Godot expression. execute_gdscript runs arbitrary GDScript in "
     "the editor for anything the other tools do not cover; it does not reach the running game, which game_state reads. "
@@ -1914,7 +2070,8 @@ def mcp_call(name, args, ctx):
         errs = [l for l in error_lines(output_since(mark, 0.02)) if not l.startswith("WARNING")]
         if errs:
             result["editor_errors"] = errs[:20]
-    content = [{"type": "text", "text": json.dumps(result, indent=1)}]
+    # A tool that answers in one line (import_file) gives it as it is.
+    content = [{"type": "text", "text": result if isinstance(result, str) else json.dumps(result, indent=1)}]
     content += [{"type": "image", "data": data, "mimeType": mime} for data, mime in images]
     return {"content": content, "isError": False}
 
@@ -1957,7 +2114,8 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".wasm": 
 HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade"}
 # What the viewer API's POSTs must declare. The portal's proxy refuses a write from another origin before it gets
 # here; these types are what the page itself sends, so anything else is not the page.
-POST_TYPES = {"/api/projects/upload": ("application/zip", "application/octet-stream")}
+POST_TYPES = {"/api/projects/upload": ("application/zip", "application/octet-stream"),
+              "/api/files/upload": ("application/octet-stream",), "/api/files/stage": ("application/octet-stream",)}
 
 
 def outputs(name):
@@ -2056,10 +2214,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with open(full, "rb") as f:
             shutil.copyfileobj(f, self.wfile, 1 << 20)
 
-    def read_body(self, limit=MAX_BODY):
+    def body_length(self):
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
             raise ToolError("chunked request bodies are not supported")
-        n = int(self.headers.get("Content-Length") or 0)
+        return int(self.headers.get("Content-Length") or 0)
+
+    def read_body(self, limit=MAX_BODY):
+        n = self.body_length()
         if n > limit:
             raise ToolError("request body too large")
         return self.rfile.read(n) if n else b""
@@ -2194,6 +2355,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             finally:
                 os.remove(tmp)
             return self.send_json(200, {"project": name})
+        # A file put into the open project and imported: the panel's Upload files, one request a file.
+        if path == "/api/files/upload" and method == "POST":
+            self.close_connection = True   # what is refused before it is read is not read
+            to, name = (q.get("to") or ["res://"])[0], (q.get("name") or [""])[0]
+            import_target(to, name)
+            out = import_file(staged_file(stage_body(self.rfile, self.body_length())), to, name)
+            log(f"{out['path']} was uploaded from the viewer ({human(out['bytes'])})")
+            return self.send_json(200, dict(out, line=import_line(out)))
+        # A file of the chat's folder, sent by the portal for an import_file call, which names it by the id answered.
+        if path == "/api/files/stage" and method == "POST":
+            self.close_connection = True
+            n = self.body_length()
+            return self.send_json(200, {"staged": stage_body(self.rfile, n), "bytes": n})
+        # A file of the open project, for export_file: the portal writes it into the chat's folder.
+        if path == "/api/files/download" and method in ("GET", "HEAD"):
+            res, full = resolve_res((q.get("path") or [""])[0], must_exist=True)
+            if not os.path.isfile(full):
+                raise ToolError(f"{res} is a folder")
+            name = urllib.parse.quote(os.path.basename(full))
+            return self.send_file(full, "application/octet-stream", {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
         m = re.fullmatch(r"/api/projects/([^/]+)/download", path)
         if m and method in ("GET", "HEAD"):
             name = safe_name(urllib.parse.unquote(m.group(1)))

@@ -1,5 +1,5 @@
 {
-  "instructions": "Tools for a real Godot 4 editor running on a GPU in a container. The person may be watching it live in the Godot panel beside the chat, and one editor is shared by every chat and the person, so check list_projects before you replace what is open. Every editor edit you make (add_node, set_property, attach_script, write_file, ...) happens in that editor and goes through its undo history. Typical loop: list_projects / new_project / open_project -> open_scene or new_scene -> add_node / set_property / attach_script -> save_scene -> check_scripts -> run_project -> play it with game_input, look with game_state, screenshot(target=game) and get_output -> fix -> write a test in res://tests/ and run_playtest -> stop -> record or export. File paths are res:// paths inside the open project; nothing outside it can be read or written. Property values are JSON: [x, y] for Vector2, \"#rrggbb\" for Color, \"res://...\" to load a resource, {\"type\": \"RectangleShape2D\", \"size\": [32, 32]} for a new resource, {\"$expr\": \"...\"} for any Godot expression. execute_gdscript runs arbitrary GDScript in the editor for anything the other tools do not cover; it does not reach the running game, which game_state reads. If the editor stops answering, restart_editor restarts it.",
+  "instructions": "Tools for a real Godot 4 editor running on a GPU in a container. The person may be watching it live in the Godot panel beside the chat, and one editor is shared by every chat and the person, so check list_projects before you replace what is open. Every editor edit you make (add_node, set_property, attach_script, write_file, ...) happens in that editor and goes through its undo history. Typical loop: list_projects / new_project / open_project -> import_file the images, sounds, fonts and models in your own files -> open_scene or new_scene -> add_node / set_property / attach_script -> save_scene -> check_scripts -> run_project -> play it with game_input, look with game_state, screenshot(target=game) and get_output -> fix -> write a test in res://tests/ and run_playtest -> stop -> record or export. File paths are res:// paths inside the open project; only import_file and export_file reach your own files. Property values are JSON: [x, y] for Vector2, \"#rrggbb\" for Color, \"res://...\" to load a resource, {\"type\": \"RectangleShape2D\", \"size\": [32, 32]} for a new resource, {\"$expr\": \"...\"} for any Godot expression. execute_gdscript runs arbitrary GDScript in the editor for anything the other tools do not cover; it does not reach the running game, which game_state reads. If the editor stops answering, restart_editor restarts it.",
   "tools": [
     {
       "name": "ping",
@@ -132,7 +132,7 @@
     },
     {
       "name": "write_file",
-      "description": "Create or overwrite a file in the open project. The editor writes it, so it notices at once: a script open in the script editor shows the new text, an open scene reloads. Use attach_script to put a script on a node.",
+      "description": "Create or overwrite a file in the open project. The editor writes it, so it notices at once: a script open in the script editor shows the new text, an open scene reloads. Use attach_script to put a script on a node. For an image, sound, font or model in your own files, use import_file.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -146,7 +146,7 @@
           },
           "content_base64": {
             "type": "string",
-            "description": "Binary content, base64"
+            "description": "Binary content, base64 (small files only)"
           }
         },
         "required": [
@@ -168,6 +168,49 @@
         },
         "required": [
           "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "import_file",
+      "description": "Copy a file from your own files into the open project, up to 256 MB, and have the editor import it at once: an image becomes a texture, a sound an AudioStream, a font a FontFile, a .glb or .gltf model a scene to instance. Any other file is copied as it is. Returns its res:// path, the type Godot imported it as, its size, and any import error.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The file in your own files, relative to the chat's folder or absolute inside it"
+          },
+          "to": {
+            "type": "string",
+            "default": "res://",
+            "description": "A res:// folder ending in / to put it in under its own name, or a res:// file path. A file there is replaced."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "export_file",
+      "description": "Copy a file of the open project into your own files (up to 256 MB), where the person sees it in the chat: a texture, a scene, a sound. Returns where it was saved.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "A res:// path inside the open project (a path relative to the project root also works)."
+          },
+          "path": {
+            "type": "string",
+            "description": "Where in your own files: a folder ending in /, or a file path, relative to the chat's folder. Default: the file's own name in the chat's folder. A name that is taken gets a number."
+          }
+        },
+        "required": [
+          "from"
         ],
         "additionalProperties": false
       }
@@ -250,7 +293,7 @@
           },
           "scene": {
             "type": "string",
-            "description": "A .tscn to instance instead of type. A res:// path inside the open project (a path relative to the project root also works)."
+            "description": "A scene to instance instead of type: a .tscn, or an imported .glb / .gltf. A res:// path inside the open project (a path relative to the project root also works)."
           },
           "name": {
             "type": "string"

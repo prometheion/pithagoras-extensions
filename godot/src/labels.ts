@@ -23,6 +23,8 @@ export const LABELS: Record<string, string> = {
   read_file: msg("Reading a project file"),
   write_file: msg("Writing a project file"),
   delete_file: msg("Deleting a project file"),
+  import_file: msg("Importing a file into the project"),
+  export_file: msg("Saving a project file in the chat"),
   get_scene_tree: msg("Reading the scene tree"),
   open_scene: msg("Opening a scene"),
   new_scene: msg("Creating a scene"),
@@ -56,8 +58,16 @@ export const LABELS: Record<string, string> = {
  * calls, or refuses where nobody can answer, since that code can change the projects and what it prints comes back to
  * the chat, though its network has no way out (see the README on what it reaches). The others read the project or the
  * editor, or change the project through the editor's own operations, in the container's data folder.
+ *
+ * import_file sends a file of the chat's folder into the container, where the agent's code runs and reads it, as
+ * write_file does with its content and Blender's execute_code with a script of the agent's: an upload. export_file
+ * writes a file from the container, whose content may have come from anywhere, into the chat's folder, where what the
+ * agent loads as its own instructions and tools is kept: held as `persist` once a conversation has read a likely prompt
+ * injection. Both name the file of the chat's folder `path`, which the guard reads as the file a tool reads or writes,
+ * and by which it keeps a place secrets are kept, and what is loaded as the agent's own, from somebody who is not the
+ * primary user.
  */
-export const ACTS: Record<string, "upload"[]> = {
+export const ACTS: Record<string, ("upload" | "persist")[]> = {
   ping: [],
   list_projects: [],
   new_project: [],
@@ -67,6 +77,8 @@ export const ACTS: Record<string, "upload"[]> = {
   read_file: [],
   write_file: ["upload"],
   delete_file: [],
+  import_file: ["upload"],
+  export_file: ["persist"],
   get_scene_tree: [],
   open_scene: [],
   new_scene: [],

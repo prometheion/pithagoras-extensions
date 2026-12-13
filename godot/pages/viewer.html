@@ -59,6 +59,7 @@
   #outList{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:2px}
   #outList a{display:flex;gap:8px;align-items:center;padding:5px 6px;border-radius:6px;color:var(--text);text-decoration:none}
   #outList a:hover{background:var(--panel2)} #outList .when{margin-left:auto;color:var(--faint);font-size:11px;white-space:nowrap}
+  .menu.drop{outline:2px dashed var(--accent-hi);outline-offset:-6px}
 
   .drawer{position:absolute;top:0;right:0;bottom:0;width:min(400px,100%);background:var(--panel);border-left:1px solid var(--line);
           display:flex;flex-direction:column;z-index:4;box-shadow:-12px 0 40px rgba(0,0,0,.4)}
@@ -75,7 +76,7 @@
   #note{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:rgba(27,31,36,.94);border:1px solid var(--line);border-radius:999px;
         padding:6px 14px;color:var(--warn);font-size:12px;z-index:3;pointer-events:none;white-space:nowrap}
   #toast{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:8px;
-         padding:9px 14px;z-index:6;max-width:min(640px,calc(100% - 32px));box-shadow:0 8px 30px rgba(0,0,0,.5)}
+         padding:9px 14px;z-index:6;max-width:min(640px,calc(100% - 32px));box-shadow:0 8px 30px rgba(0,0,0,.5);white-space:pre-line}
   #toast.bad{border-color:rgba(255,122,107,.6);color:var(--bad)}
   #takeover{position:absolute;inset:0;z-index:3;display:grid;place-items:center;background:rgba(18,20,23,.78);padding:16px}
   #takeover .card{max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
@@ -134,6 +135,12 @@
           <a class="btn" id="downloadBtn" href="#"><svg viewBox="0 0 16 16"><path d="M8 3v8M5 8l3 3 3-3M3 13h10"/></svg><span data-t="Download open project"></span></a>
           <input type="file" id="uploadFile" accept=".zip,application/zip" hidden>
         </div>
+        <div class="row" style="margin-top:8px">
+          <input id="filesTo" value="res://" maxlength="200" data-aria="Project folder the files go into" data-title="Project folder the files go into">
+          <button class="btn" id="filesBtn"><svg viewBox="0 0 16 16"><path d="M8 11V3M5 6l3-3 3 3M3 13h10"/></svg><span data-t="Upload files"></span></button>
+          <input type="file" id="filesPick" multiple hidden>
+        </div>
+        <p class="hint" data-t="Images, sounds, fonts and models go into the open project and are imported at once. You can drop files here too."></p>
       </div>
       <div class="sect">
         <h2 style="padding:0" data-t="Builds and recordings"></h2>
@@ -174,6 +181,10 @@ const TEXTS = {
     "New 3D": "Neu 3D",
     "Upload .zip": ".zip hochladen",
     "Download open project": "Offenes Projekt herunterladen",
+    "Project folder the files go into": "Projektordner für die Dateien",
+    "Upload files": "Dateien hochladen",
+    "Images, sounds, fonts and models go into the open project and are imported at once. You can drop files here too.": "Bilder, Klänge, Schriften und Modelle kommen ins offene Projekt und werden sofort importiert. Du kannst Dateien auch hier ablegen.",
+    "Uploading into {folder}": "Lade nach {folder} hoch",
     "Builds and recordings": "Builds und Aufnahmen",
     "Close": "Schließen",
     "No projects yet": "Noch keine Projekte",
@@ -352,7 +363,9 @@ async function showMenu(open) {
 }
 async function run(label, fn) {
   if (working) return; working = true; showMenu(false); toast(label + '…', false, 60000);
-  try { await fn(); toast(t('{label}: done', {label})); } catch (e) { toast(t('{label}: {error}', {label, error: e.message}), true, 9000); }
+  // What the work says it did, where it says it in words, else that it is done.
+  try { const said = await fn(); toast(typeof said === 'string' ? said : t('{label}: done', {label}), false, typeof said === 'string' ? 9000 : 5000); }
+  catch (e) { toast(t('{label}: {error}', {label, error: e.message}), true, 9000); }
   finally { working = false; }
 }
 $('projBtn').onclick = () => showMenu($('menu').hidden);
@@ -374,6 +387,35 @@ $('uploadFile').onchange = () => {
   });
   $('uploadFile').value = '';
 };
+
+// Files into the open project, one request each, sent as they are: each goes into the folder named, and the editor
+// imports it. What each became (its type, or why it was not imported) is said once all are in.
+function uploadFiles(files) {
+  const folder = $('filesTo').value.trim() || 'res://';
+  const to = folder.endsWith('/') ? folder : folder + '/';
+  run(t('Uploading into {folder}', {folder: to}), async () => {
+    const said = [];
+    for (const f of files) {
+      const r = await api(`api/files/upload?to=${encodeURIComponent(to)}&name=${encodeURIComponent(f.name)}`, {method: 'POST', body: f, headers: {'Content-Type': 'application/octet-stream'}});
+      said.push(r.line);
+    }
+    return said.join('\n');
+  });
+}
+$('filesBtn').onclick = () => $('filesPick').click();
+$('filesPick').onchange = () => {
+  const files = [...$('filesPick').files]; $('filesPick').value = '';
+  if (files.length) uploadFiles(files);
+};
+// Files dropped on the open menu go where Upload files sends them.
+const dropsFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+$('menu').addEventListener('dragover', e => { if (dropsFiles(e)) { e.preventDefault(); $('menu').classList.add('drop'); } });
+$('menu').addEventListener('dragleave', e => { if (!$('menu').contains(e.relatedTarget)) $('menu').classList.remove('drop'); });
+$('menu').addEventListener('drop', e => {
+  if (!dropsFiles(e)) return;
+  e.preventDefault(); $('menu').classList.remove('drop');
+  if (e.dataTransfer.files.length) uploadFiles([...e.dataTransfer.files]);
+});
 
 // Run and Stop: the game runs in the editor, in a window over it, as the editor's own Play button runs it.
 $('runBtn').onclick = () => run(t('Starting the game'), () => api('api/run', {method: 'POST', body: '{}'})).then(() => $('stream').focus());

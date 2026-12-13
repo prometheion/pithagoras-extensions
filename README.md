@@ -13,6 +13,10 @@ a separate npm package. You install the ones you want into your portal; nothing 
 - [Inline UI](inline-ui/README.md) (`@pithagoras/inline-ui`): the agent shows you an interactive card of its
   own HTML in the chat, sandboxed and with no network, and what you do in it comes back to the agent as events. It
   needs no container and no Docker.
+- [Nerve](nerve/README.md) (`@pithagoras/nerve`): the [Nerve Protocol](https://github.com/prometheion/nerve-protocol) in
+  the portal: a nerve-center that one click sets up in a container through Docker for extensions, its `list` and
+  `execute` tools in every chat, the pairing of your machines, and a panel beside the chat with the nodes, the
+  sessions they serve and what ran on them.
 - [Nextcloud](nextcloud/README.md) (`@pithagoras/nextcloud`): your Nextcloud in the portal: the community's
   Nextcloud MCP server, one per instance, in a container through Docker for extensions, its tools in every chat,
   and its ten tabs — Files (sharing built in), Deck, Calendar, Contacts, Mail, News, Collectives, Cookbook,
@@ -28,7 +32,7 @@ nobody signs in to anything else.
 
 ## What they need
 
-Blender, Godot and Nextcloud (Inline UI's and Office's READMEs say what they need):
+Blender, Godot, Nextcloud and Nerve (Inline UI's and Office's READMEs say what they need):
 
 - Pithagoras 0.3.0 or later. (Nextcloud also needs a Nextcloud of your own and an app password for it; its README says
   what else.)
@@ -62,13 +66,21 @@ portal in a container on a network of its own that loopback is the container's; 
 of Pithagoras' Compose files) it is the machine's, and every local process can reach the endpoint, which checks nobody.
 Nextcloud's README says what the extension does about it, under Security.
 
+Nerve's center shares the portal's network namespace, so its MCP endpoint stands on the portal's own loopback
+(`http://127.0.0.1:7481/mcp`, plain http as the center serves it there) and pi reaches it without a certificate of
+its own to trust. Its web UI and the link the nodes pair over listen beyond loopback, where the center serves them
+with TLS and a certificate of its own. Nerve's README says more.
+
 ## Installing
 
 In the portal, Settings → Extensions → Discover → **Install by name**: `npm:@pithagoras/blender`,
-`npm:@pithagoras/godot`, `npm:@pithagoras/inline-ui`, `npm:@pithagoras/nextcloud` or `npm:@pithagoras/office`. For
-Blender and Godot, then open Settings → Blender (or Godot) and press **Install**: the extension picks a card,
-downloads its image (`ghcr.io/prometheion/pithagoras-blender` or `ghcr.io/prometheion/pithagoras-godot`, tagged with
-the package's version), makes a volume for the projects and starts the container. For Nextcloud, open Settings →
+`npm:@pithagoras/godot`, `npm:@pithagoras/inline-ui`, `npm:@pithagoras/nerve`, `npm:@pithagoras/nextcloud` or
+`npm:@pithagoras/office`. For Blender and Godot, then open Settings → Blender (or Godot) and press **Install**: the
+extension picks a card, downloads its image (`ghcr.io/prometheion/pithagoras-blender` or
+`ghcr.io/prometheion/pithagoras-godot`, tagged with the package's version), makes a volume for the projects and starts
+the container. For Nerve, open Settings → Nerve and press **Set up the Nerve center**: it starts the container, takes
+the center's tokens from the center itself and writes the MCP entry; **Pair a machine** in the chat's Nerve panel then
+pairs a node with it. For Nextcloud, open Settings →
 Nextcloud and save your first instance — its name, host, user and an app password: its container starts at once,
 and the extension pulls the image it runs (`ghcr.io/cbcoutinho/nextcloud-mcp-server`) once, shared by all
 instances. For Office, open Settings → Office and press **Start

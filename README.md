@@ -112,13 +112,13 @@ PITHAGORAS_DIR=$PWD/.pithagoras npm run test:portal   # the portal-tier tests
 lifecycle, the GPU probe, an MCP client, the tool relay and the proxy). A build bundles what an extension imports of
 it into its server half's one file, so a published package needs nothing beside it.
 
-A release is a tag, `blender-v<version>`, `godot-v<version>`, `inline-ui-v<version>`, `nextcloud-v<version>` or
-`office-v<version>`, matching the version in that extension's `package.json`. Merging a pull request that changes that
+A release is a tag, `blender-v<version>`, `godot-v<version>`, `inline-ui-v<version>`, `nerve-v<version>`,
+`nextcloud-v<version>` or `office-v<version>`, matching the version in that extension's `package.json`. Merging a pull request that changes that
 version releases it: the extension's release workflow (`.github/workflows/blender-release.yml`, `godot-release.yml`,
-`inline-ui-release.yml`, `nextcloud-release.yml` or `office-release.yml`) runs on the push to main, puts the tag on the
+`inline-ui-release.yml`, `nerve-release.yml`, `nextcloud-release.yml` or `office-release.yml`) runs on the push to main, puts the tag on the
 merged commit and pushes it, and a push to main whose version already has its tag releases nothing. A tag pushed by
 hand still makes a release. For Blender and Godot the workflow builds and smoke-tests the image, pushes it to GHCR
-and makes a GitHub release with the sources that go with the image; for Inline UI, Nextcloud and Office, which have
+and makes a GitHub release with the sources that go with the image; for Inline UI, Nerve, Nextcloud and Office, which have
 no image of their own, it builds and tests the package and makes the GitHub release. Each then publishes the package to npm under the
 `@pithagoras` scope, through npm's trusted publishing for that workflow, with no token. The first version of a package
 is published by hand, as only a package that is there can be given a trusted publisher; the workflow's header says how.
